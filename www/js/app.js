@@ -1,0 +1,229 @@
+// Library, shelves, book details, cards and account.
+import * as db from './db.js';
+import { importFile } from './books.js';
+import { openReader, readingSettings } from './reader.js';
+import { $, el, esc, on, screen, sheet, back, toast, settings, saveSettings, uid, today } from './util.js';
+
+const app = $('#app');
+const state = { tab: 'library', view: 'books', sort: 'lastRead', selected: null, query: '', covers: new Map() };
+const SORTS = { lastRead: 'Last read', added: 'Date added', title: 'Title, A to Z', author: 'Author, A to Z', percent: 'Reading progress', size: 'File size' };
+
+async function cover(book, size = '') {
+  if (book.cover && !state.covers.has(book.id)) {
+    const blob = await db.get('images', `${book.id}/${book.cover}`);
+    state.covers.set(book.id, blob ? URL.createObjectURL(blob) : null);
+  }
+  const url = state.covers.get(book.id);
+  return url ? `<img class="cover ${size}" src="${url}" alt="">` : `<span class="cover ${size}" style="background:${book.color}"></span>`;
+}
+const bar = book => `<span class="bar"><i style="width:${book.percent}%"></i></span>`;
+
+async function bookRow(book) {
+  const picked = state.selected?.has(book.id);
+  return `<div class="bookrow ${picked ? 'active' : ''}"><button class="row" data-act="open" data-id="${book.id}">${state.selected ? `<span class="check">${picked ? '✓' : ''}</span>` : ''}${await cover(book)}
+    <span class="grow"><span class="title">${esc(book.title)}</span><small>${esc(book.author)} · ${book.finished ? 'Finished' : book.percent + '%'}</small>${bar(book)}</span></button>
+    ${state.selected ? '' : `<button class="ib flat" data-act="menu" data-id="${book.id}" aria-label="Options for ${esc(book.title)}">⋮</button>`}</div>`;
+}
+
+const sortBooks = books => books.sort((a, b) =>
+  ['title', 'author'].includes(state.sort) ? a[state.sort].localeCompare(b[state.sort]) : b[state.sort] - a[state.sort] || b.added - a.added);
+
+async function libraryPage() {
+  const books = sortBooks(await db.all('books'));
+  if (state.view === 'shelves') {
+    const shelves = await db.all('shelves');
+    return `<div class="between"><h1>Library</h1><button class="ib" data-act="newshelf" aria-label="New shelf">+</button></div>${viewChips()}
+      ${shelves.map(s => `<button class="card row" data-act="shelf" data-id="${s.id}"><span class="grow"><span class="title">${esc(s.name)}</span><small>${s.books.length} books</small></span>›</button>`).join('') || '<p class="sm">No shelves yet. Tap + to create one.</p>'}`;
+  }
+  const last = [...books].filter(b => b.lastRead).sort((a, b) => b.lastRead - a.lastRead)[0];
+  const rows = await Promise.all(books.map(bookRow));
+  return `${state.selected
+    ? `<div class="between"><button class="ib" data-act="unselect" aria-label="Stop selecting">×</button><h1>${state.selected.size} selected</h1><button class="link" data-act="selectall">All</button></div>`
+    : `<div class="between"><h1>Library</h1><span class="chips"><button class="ib" data-act="sort" aria-label="Sort">⇅</button><button class="ib" data-act="find" aria-label="Search">⌕</button></span></div>${viewChips()}`}
+    ${!state.selected && last ? `<button class="card row recent" data-act="open" data-id="${last.id}">${await cover(last, 'big')}<span class="grow"><small>CONTINUE READING</small><span class="title big">${esc(last.title)}</span><small>${esc(last.author)}</small>${bar(last)}<small>${last.percent}%</small></span></button>` : ''}
+    ${books.length ? `<div class="between"><b>All books · ${books.length}</b>${state.selected ? '' : '<button class="link" data-act="select">Select</button>'}</div>${rows.join('')}`
+      : '<div class="empty"><h2>No books yet</h2><p>Add an EPUB, TXT or HTML file from your phone.</p><button class="btn pri" data-act="add">Add a book</button></div>'}
+    ${state.selected ? '<div class="actionbar"><button class="btn" data-act="toshelf">Add to shelf</button><button class="btn red" data-act="removeselected">Delete</button></div>' : '<button class="fab" data-act="add" aria-label="Add a book">+</button>'}`;
+}
+const viewChips = () => `<div class="chips">${['books', 'shelves'].map(v => `<button class="chip ${state.view === v ? 'active' : ''}" data-act="view" data-v="${v}">${v === 'books' ? 'Books' : 'Shelves'}</button>`).join('')}</div>`;
+
+async function cardsPage() {
+  const words = (await db.all('notes')).filter(n => n.type === 'word');
+  return `<h1>Cards</h1><p class="sm">${words.length} saved words. Tap a card to see its meaning.</p>
+    ${words.map(w => `<div class="card"><button class="row" data-act="reveal"><span class="grow"><span class="title">${esc(w.text)}</span><small>${esc(w.bookTitle)}</small></span><span class="ta hidden">${esc(w.ta)}</span></button><button class="link red" data-act="dropword" data-id="${w.id}">Delete</button></div>`).join('') || '<p>Tap a word while reading, then save it here.</p>'}`;
+}
+
+function accountPage() {
+  return `<h1>Account</h1><div class="card"><b>Using Gist without an account</b><br><small>Your books and words stay on this phone.</small></div>
+    <label>Gemini API key (for translation)<input class="field" type="password" data-setting="key" value="${esc(settings.key)}" autocomplete="off"></label>
+    <label>Gemini model<input class="field" data-setting="model" value="${esc(settings.model)}" autocomplete="off"></label>
+    <p class="sm">The key is saved only on this phone. Words you translate are sent to Google.</p>
+    <button class="btn" data-act="look">Reading settings</button>`;
+}
+
+async function render() {
+  const html = await ({ library: libraryPage, cards: cardsPage, account: accountPage })[state.tab]();
+  app.dataset.theme = settings.theme;
+  document.body.dataset.theme = settings.theme;
+  app.innerHTML = `<main>${html}</main><nav class="tabbar">${[['library', '▤', 'Library'], ['cards', '▭', 'Cards'], ['account', '○', 'Account']]
+    .map(([id, icon, label]) => `<button class="${state.tab === id ? 'active' : ''}" data-act="tab" data-t="${id}">${icon}<span>${label}</span></button>`).join('')}</nav>`;
+}
+
+const read = id => openReader(id, () => setTimeout(render, 50));
+
+function addSheet() {
+  sheet(`<h2>Add a book</h2><p class="sm">EPUB, TXT or HTML files. You can pick several.</p><button class="btn pri" data-act="pick">Import from phone</button>`, {
+    async pick() { await back(); $('#file').click(); },
+  });
+}
+
+$('#file').addEventListener('change', async e => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  if (!files.length) return;
+  const busy = el('<div class="busy" role="status"><div class="spinner"></div><p></p></div>');
+  document.body.append(busy);
+  const results = [];
+  for (const [i, file] of files.entries()) {
+    const label = `Importing ${i + 1} of ${files.length}: ${file.name}`;
+    $('p', busy).textContent = label;
+    try {
+      const done = await importFile(file, (n, total) => { $('p', busy).textContent = `${label} (${Math.round(n / total * 100)}%)`; });
+      results.push([file.name, done.duplicate ? 'Already in your library' : 'Added']);
+    } catch (error) {
+      console.error(error);
+      results.push([file.name, error.name === 'QuotaExceededError' ? 'Not enough storage on this phone' : error.message || 'This file is damaged']);
+    }
+  }
+  busy.remove();
+  await render();
+  sheet(`<h2>Import finished</h2>${results.map(([name, result]) => `<p><b>${esc(name)}</b><br><small>${esc(result)}</small></p>`).join('')}<button class="btn pri" data-act="ok">Done</button>`, { ok: back });
+});
+
+function confirmDelete(ids) {
+  sheet(`<h2>Delete ${ids.length === 1 ? 'this book' : ids.length + ' books'}?</h2><p>Its bookmarks and highlights go too. The original file on your phone stays.</p><button class="btn pri" data-act="yes">Delete</button>`, {
+    async yes() {
+      for (const id of ids) await db.deleteBook(id);
+      state.selected = null;
+      await back();
+      render();
+    },
+  });
+}
+
+async function shelfPicker(ids) {
+  const shelves = await db.all('shelves');
+  const node = sheet(`<h2>Add to shelf</h2>${shelves.map(s => `<button class="row" data-act="put" data-id="${s.id}">${esc(s.name)}</button>`).join('')}
+    <input class="field" placeholder="New shelf name" aria-label="New shelf name"><button class="btn pri" data-act="create">Create and add</button>`, {
+    put: b => add(shelves.find(s => s.id === b.dataset.id)),
+    create() { const name = $('input', node).value.trim(); if (name) add({ id: uid(), name, books: [] }); },
+  });
+  async function add(shelf) {
+    shelf.books = [...new Set([...shelf.books, ...ids])];
+    await db.put('shelves', shelf);
+    state.selected = null;
+    await back();
+    toast(`Added to ${shelf.name}`);
+    render();
+  }
+}
+
+async function details(id) {
+  const b = await db.get('books', id);
+  const node = screen(`<div class="head"><button class="ib" data-act="close" aria-label="Back">‹</button><h1>Book details</h1></div><div class="body center">
+    ${await cover(b, 'huge')}
+    <label>Title<input class="field" data-f="title" value="${esc(b.title)}"></label><label>Author<input class="field" data-f="author" value="${esc(b.author)}"></label>
+    <p class="sm">${b.format} · ${(b.size / 1048576).toFixed(1)} MB · ${b.percent}% read</p>
+    <button class="btn pri" data-act="save">Save changes</button><button class="btn" data-act="finish">${b.finished ? 'Mark as not finished' : 'Mark as finished'}</button><button class="btn red" data-act="delete">Delete</button></div>`);
+  on(node, {
+    close: back,
+    async save() {
+      node.querySelectorAll('[data-f]').forEach(i => { b[i.dataset.f] = i.value.trim() || b[i.dataset.f]; });
+      await db.put('books', b);
+      await back();
+      render();
+    },
+    async finish() { b.finished = !b.finished; await db.put('books', b); await back(); render(); },
+    async delete() { await back(); confirmDelete([id]); },
+  });
+}
+
+async function shelfScreen(id) {
+  const shelf = await db.get('shelves', id);
+  const node = screen('');
+  const draw = async () => {
+    const books = (await db.all('books')).filter(b => shelf.books.includes(b.id));
+    const rows = await Promise.all(books.map(async b => `<div class="bookrow"><button class="row" data-act="open" data-id="${b.id}">${await cover(b)}<span class="grow title">${esc(b.title)}</span></button><button class="link" data-act="take" data-id="${b.id}">Remove</button></div>`));
+    node.innerHTML = `<div class="head"><button class="ib" data-act="close" aria-label="Back">‹</button><h1>${esc(shelf.name)}</h1></div><div class="body">${rows.join('') || '<p class="sm">This shelf is empty. Add books from their ⋮ menu.</p>'}
+      <label>Shelf name<input class="field" value="${esc(shelf.name)}"></label><button class="btn" data-act="rename">Rename</button><button class="btn red" data-act="drop">Delete shelf (books stay)</button></div>`;
+  };
+  on(node, {
+    close: back,
+    open: b => read(b.dataset.id),
+    async take(b) { shelf.books = shelf.books.filter(x => x !== b.dataset.id); await db.put('shelves', shelf); draw(); render(); },
+    async rename() { shelf.name = $('input', node).value.trim() || shelf.name; await db.put('shelves', shelf); draw(); render(); },
+    async drop() { await db.del('shelves', shelf.id); await back(); render(); },
+  });
+  draw();
+}
+
+on(app, {
+  tab(b) { state.tab = b.dataset.t; state.selected = null; render(); },
+  view(b) { state.view = b.dataset.v; render(); },
+  add: addSheet,
+  open(b) {
+    if (!state.selected) return read(b.dataset.id);
+    state.selected.has(b.dataset.id) ? state.selected.delete(b.dataset.id) : state.selected.add(b.dataset.id);
+    render();
+  },
+  select() { state.selected = new Set(); render(); },
+  unselect() { state.selected = null; render(); },
+  async selectall() { state.selected = new Set((await db.all('books')).map(x => x.id)); render(); },
+  removeselected() { if (state.selected.size) confirmDelete([...state.selected]); },
+  toshelf() { if (state.selected.size) shelfPicker([...state.selected]); },
+  async menu(b) {
+    const book = await db.get('books', b.dataset.id);
+    sheet(`<h2>${esc(book.title)}</h2><button class="row" data-act="info">Book details</button><button class="row" data-act="shelve">Add to shelf</button><button class="row red" data-act="remove">Delete</button>`, {
+      async info() { await back(); details(book.id); },
+      shelve: () => shelfPicker([book.id]),
+      remove: () => confirmDelete([book.id]),
+    });
+  },
+  sort() {
+    sheet(`<h2>Sort books by</h2>${Object.entries(SORTS).map(([k, v]) => `<button class="row ${state.sort === k ? 'active' : ''}" data-act="by" data-k="${k}">${v}</button>`).join('')}`, {
+      async by(x) { state.sort = x.dataset.k; await back(); render(); },
+    });
+  },
+  async find() {
+    const node = screen(`<div class="head"><button class="ib" data-act="close" aria-label="Back">‹</button><input class="field grow" type="search" placeholder="Title or author" aria-label="Search library"></div><div class="body"></div>`);
+    const books = await db.all('books'), input = $('input', node);
+    input.oninput = () => {
+      const q = input.value.trim().toLowerCase();
+      $('.body', node).innerHTML = q ? books.filter(x => `${x.title} ${x.author}`.toLowerCase().includes(q)).map(x => `<button class="row" data-act="open" data-id="${x.id}"><span class="grow"><span class="title">${esc(x.title)}</span><small>${esc(x.author)}</small></span></button>`).join('') || '<p class="sm">No matches.</p>' : '';
+    };
+    input.focus();
+    on(node, { close: back, async open(x) { await back(); read(x.dataset.id); } });
+  },
+  newshelf() {
+    const node = sheet(`<h2>New shelf</h2><input class="field" aria-label="Shelf name" placeholder="Name"><button class="btn pri" data-act="create">Create</button>`, {
+      async create() {
+        const name = $('input', node).value.trim();
+        if (!name) return;
+        await db.put('shelves', { id: uid(), name, books: [] });
+        await back();
+        render();
+      },
+    });
+  },
+  shelf: b => shelfScreen(b.dataset.id),
+  reveal: b => $('.ta', b).classList.toggle('hidden'),
+  async dropword(b) { await db.del('notes', b.dataset.id); render(); },
+  look: () => readingSettings(render),
+});
+
+app.addEventListener('change', e => {
+  const key = e.target.dataset.setting;
+  if (key) { settings[key] = e.target.value.trim(); saveSettings(); }
+});
+
+render().catch(error => { app.textContent = 'Gist could not open its storage: ' + error.message; });

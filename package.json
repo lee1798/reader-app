@@ -1,0 +1,8 @@
+{
+  "name": "gist-reader",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": { "start": "npx --yes http-server www -p 8080 -c-1" },
+  "dependencies": { "@capacitor/android": "^8", "@capacitor/core": "^8" },
+  "devDependencies": { "@capacitor/cli": "^8" }
+}
