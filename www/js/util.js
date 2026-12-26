@@ -54,14 +54,14 @@ export function toast(message) {
   setTimeout(() => node.remove(), 3000);
 }
 
-const defaults = { theme: 'rose', font: 'serif', size: 18, volume: 'on', orient: 'auto', zones: 'normal', hyphen: 'auto', clean: 'off', line: 1.6, margin: 22, align: 'left', anim: 'slide', bright: 100, key: '', model: 'gemini-3.5-flash-lite' };
+const defaults = { theme: 'rose', font: 'serif', size: 18, lang: 'en', volume: 'on', orient: 'auto', zones: 'normal', hyphen: 'auto', clean: 'off', line: 1.6, margin: 22, align: 'left', anim: 'slide', bright: 100, key: '', model: 'gemini-3.5-flash-lite' };
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem('liboo-settings') || '{}'); } catch {}
 export const settings = { ...defaults, ...saved };
 export const saveSettings = () => localStorage.setItem('liboo-settings', JSON.stringify(settings));
 
 // The Android part of the app. In a browser this does nothing.
-export const native = (method, value) => window.LibooNative?.[method](value);
+export const native = (method, ...values) => window.LibooNative?.[method]?.(...values);
 
 const PATHS = {
   back: 'M15 5l-7 7 7 7', close: 'M6 6l12 12M18 6L6 18', plus: 'M12 5v14M5 12h14', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14M16 16l4 4',

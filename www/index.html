@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src https://generativelanguage.googleapis.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' https://generativelanguage.googleapis.com; worker-src 'self'">
 <title>Liboo</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <div id="app"></div>
-<input id="file" type="file" accept=".epub,.txt,.html,.htm,application/epub+zip,text/plain,text/html" multiple hidden>
+<input id="file" type="file" accept=".epub,.pdf,.txt,.html,.htm,application/pdf,application/epub+zip,text/plain,text/html" multiple hidden>
 <script src="vendor/jszip.min.js"></script>
 <script type="module" src="js/app.js"></script>
 </body>

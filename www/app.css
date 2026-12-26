@@ -86,3 +86,17 @@ input[type=range]{accent-color:var(--accent);height:36px;width:100%}
 .cover.tilecover{display:block;width:100%;height:auto;aspect-ratio:2/3}
 .coverbtn{align-self:center}
 .filebtn{display:flex;align-items:center;justify-content:center;font-size:14px}
+.slider span{width:92px;flex:none}.slider input{max-width:none}.slider .ib{width:40px;height:40px}
+.zones{position:fixed;inset:0;z-index:40;display:flex;text-align:center;font-weight:700;color:#2a1630;pointer-events:none}.zones div{display:flex;align-items:center;justify-content:center;background:#f4b9cde6}.zones div:nth-child(1),.zones div:nth-child(3){flex:1}.zones div:nth-child(2){flex:3;background:#ffffffb3}
+.pdf{display:flex;flex-direction:column;overflow:hidden}
+.pdfhead{display:flex;align-items:center;gap:10px;padding:calc(8px + env(safe-area-inset-top)) 12px 8px}.pdfhead h1{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pdfbox{flex:1;min-height:0;overflow:auto;touch-action:pan-x pan-y;display:flex;background:#0002}.pdfbox canvas{display:block;margin:auto;flex:none;background:#fff;transform-origin:center}
+.pdffoot{padding:8px 16px calc(8px + env(safe-area-inset-bottom));background:var(--card)}
+.snow{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:4}.snow i{position:absolute;top:-30px;font-style:normal;color:#b9a3c9;opacity:.7;animation:fall linear infinite}@keyframes fall{to{transform:translateY(110vh) rotate(1turn)}}
+.greet{text-align:center}
+.cat{align-items:center;text-align:center}.cat button{margin-top:60px;touch-action:none}.cat .body-shape{fill:#7a2e8e}.cat .eyes{stroke:#fff;stroke-width:5;fill:none;stroke-linecap:round}.cat .shut,.cat .happy .open{display:none}.cat .happy .shut{display:inline}
+@media (prefers-reduced-motion:reduce){.snow{display:none}}
+.scrolling .view{overflow-y:auto;touch-action:pan-y}
+.pickbar{position:sticky;bottom:0;display:flex;gap:10px;padding:12px 20px calc(12px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line)}
+.check{width:22px;flex:none;text-align:center;color:var(--accent)}
+.body.center{align-items:center;text-align:center}.body.center>*{max-width:100%}.body.center .row{text-align:left}

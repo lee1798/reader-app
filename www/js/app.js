@@ -2,6 +2,10 @@
 import * as db from './db.js';
 import { importFile } from './books.js';
 import { openReader, readingSettings } from './reader.js';
+import { openPdf } from './pdf.js';
+import { browse, scan, syncShelf, readFile, hasStorage } from './files.js';
+import './i18n.js';
+import { snow, greeting, greeted, cat } from './extras.js';
 import { $, el, esc, on, screen, sheet, back, toast, settings, saveSettings, uid, today, icon, zoom } from './util.js';
 
 const app = $('#app');
@@ -33,7 +37,7 @@ async function libraryPage() {
   if (state.view === 'shelves') {
     const shelves = await db.all('shelves');
     return `<div class="between"><h1>Library</h1><button class="ib" data-act="newshelf" aria-label="New shelf">${icon('plus')}</button></div>${viewChips()}
-      ${shelves.map(s => `<button class="card row" data-act="shelf" data-id="${s.id}"><span class="grow"><span class="title">${esc(s.name)}</span><small>${s.books.length} books</small></span>›</button>`).join('') || '<p class="sm">No shelves yet. Tap + to create one.</p>'}`;
+      ${shelves.map(s => `<button class="card row" data-act="shelf" data-id="${s.id}"><span class="grow"><span class="title">${esc(s.name)}</span><small>${s.books.length} book${s.books.length === 1 ? '' : 's'}${s.folder ? ` · ${esc(s.folder)}` : ''}</small></span>›</button>`).join('') || '<p class="sm">No shelves yet. Tap + to create one.</p>'}`;
   }
   const last = [...books].filter(b => b.lastRead).sort((a, b) => b.lastRead - a.lastRead)[0];
   const rows = await Promise.all(books.map(bookRow));
@@ -42,10 +46,11 @@ async function libraryPage() {
   return `${state.selected
     ? `<div class="between"><button class="ib" data-act="unselect" aria-label="Stop selecting">${icon('close')}</button><h1>${state.selected.size} selected</h1><button class="link" data-act="selectall">All</button></div>`
     : `<div class="between"><h1>Library</h1><span class="chips"><button class="ib" data-act="sort" aria-label="Sort">${icon('sort')}</button><button class="ib" data-act="find" aria-label="Search">${icon('search')}</button></span></div>${viewChips()}`}
+    ${state.selected ? '' : greeting()}
     ${!state.selected && last ? `<button class="card row recent" data-act="open" data-id="${last.id}">${await cover(last, 'big')}<span class="grow"><small>CONTINUE READING</small><span class="title big">${esc(last.title)}</span><small>${esc(last.author)}</small>${bar(last)}<small>${last.percent}%</small></span></button>` : ''}
     ${!state.selected && tiles.length ? `<b>Recently read</b><div class="tiles">${tiles.join('')}</div>` : ''}
     ${books.length ? `<div class="between"><b>All books · ${books.length}</b>${state.selected ? '' : '<button class="link" data-act="select">Select</button>'}</div>${rows.join('')}`
-      : '<div class="empty"><h2>No books yet</h2><p>Add an EPUB, TXT or HTML file from your phone.</p><button class="btn pri" data-act="add">Add a book</button></div>'}
+      : '<div class="empty"><h2>No books yet</h2><p>Add an EPUB, PDF, TXT or HTML file from your phone.</p><button class="btn pri" data-act="add">Add a book</button></div>'}
     ${state.selected ? '<div class="actionbar"><button class="btn" data-act="toshelf">Add to shelf</button><button class="btn red" data-act="removeselected">Delete</button></div>' : `<button class="fab" data-act="add" aria-label="Add a book">${icon('plus')}</button>`}`;
 }
 const viewChips = () => `<div class="chips">${['books', 'shelves'].map(v => `<button class="chip ${state.view === v ? 'active' : ''}" data-act="view" data-v="${v}">${v === 'books' ? 'Books' : 'Shelves'}</button>`).join('')}</div>`;
@@ -61,7 +66,10 @@ function accountPage() {
     <label>Gemini API key (for translation)<input class="field" type="password" data-setting="key" value="${esc(settings.key)}" autocomplete="off"></label>
     <label>Gemini model<input class="field" data-setting="model" value="${esc(settings.model)}" autocomplete="off"></label>
     <p class="sm">The key is saved only on this phone. Words you translate are sent to Google.</p>
-    <button class="btn" data-act="look">Reading settings</button>`;
+    <button class="btn" data-act="look">Reading settings</button>
+    <b>App language</b><div class="chips">${[['en', 'English'], ['ta', 'தமிழ்'], ['si', 'සිංහල']].map(([v, l]) => `<button class="chip ${settings.lang === v ? 'active' : ''}" data-act="lang" data-v="${v}">${l}</button>`).join('')}</div>
+    <button class="btn" data-act="cat">Pet the cat</button>
+    <button class="btn" data-act="snow">Holiday snow: ${settings.snow === 'off' ? 'Off' : 'On'}</button>`;
 }
 
 async function render() {
@@ -72,36 +80,51 @@ async function render() {
     .map(([id, label]) => `<button class="${state.tab === id ? 'active' : ''}" data-act="tab" data-t="${id}">${icon(id)}<span>${label}</span></button>`).join('')}</nav>`;
 }
 
-const read = id => openReader(id, () => setTimeout(render, 50));
+async function read(id) {
+  const done = () => setTimeout(render, 50);
+  const book = await db.get('books', id);
+  if (book?.format === 'PDF') return openPdf(book, done);
+  openReader(id, done);
+}
 
 function addSheet() {
-  sheet(`<h2>Add a book</h2><p class="sm">EPUB, TXT or HTML files. You can pick several.</p><button class="btn pri" data-act="pick">Import from phone</button>`, {
+  sheet(`<h2>Add a book</h2><p class="sm">EPUB, PDF, TXT or HTML files. You can pick several.</p><button class="btn pri" data-act="pick">Choose files</button>
+    ${hasStorage() ? '<button class="btn" data-act="files">Browse phone folders</button><button class="btn" data-act="scanphone">Scan the whole phone</button>' : ''}`, {
     async pick() { await back(); $('#file').click(); },
+    async files() { await back(); browse(importPicked); },
+    async scanphone() { await back(); scan(importPicked); },
   });
 }
 
-$('#file').addEventListener('change', async e => {
-  const files = [...e.target.files];
-  e.target.value = '';
-  if (!files.length) return;
+// Imports a list of files (or file-manager entries) and shows what happened to each one.
+async function importAll(items, load = async f => f) {
+  if (!items.length) return;
   const busy = el('<div class="busy" role="status"><div class="spinner"></div><p></p></div>');
   document.body.append(busy);
   const results = [];
-  for (const [i, file] of files.entries()) {
-    const label = `Importing ${i + 1} of ${files.length}: ${file.name}`;
+  for (const [i, item] of items.entries()) {
+    const label = `Importing ${i + 1} of ${items.length}: ${item.name}`;
     $('p', busy).textContent = label;
     try {
-      const done = await importFile(file, (n, total) => { $('p', busy).textContent = `${label} (${Math.round(n / total * 100)}%)`; });
-      results.push([file.name, done.duplicate ? 'Already in your library' : 'Added']);
+      const done = await importFile(await load(item), (n, total) => { $('p', busy).textContent = `${label} (${Math.round(n / total * 100)}%)`; });
+      results.push([item.name, done.duplicate ? 'Already in your library' : 'Added']);
     } catch (error) {
       console.error(error);
-      results.push([file.name, error.name === 'QuotaExceededError' ? 'Not enough storage on this phone' : error.message || 'This file is damaged']);
+      results.push([item.name, error.name === 'QuotaExceededError' ? 'Not enough storage on this phone' : error.message || 'This file is damaged']);
     }
   }
   busy.remove();
   await render();
   sheet(`<h2>Import finished</h2>${results.map(([name, result]) => `<p><b>${esc(name)}</b><br><small>${esc(result)}</small></p>`).join('')}<button class="btn pri" data-act="ok">Done</button>`, { ok: back });
+}
+
+$('#file').addEventListener('change', e => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  importAll(files);
 });
+
+const importPicked = files => importAll(files, readFile);
 
 function confirmDelete(ids) {
   sheet(`<h2>Delete ${ids.length === 1 ? 'this book' : ids.length + ' books'}?</h2><p>Its bookmarks and highlights go too. The original file on your phone stays.</p><button class="btn pri" data-act="yes">Delete</button>`, {
@@ -168,7 +191,8 @@ async function shelfScreen(id) {
     async rename() { shelf.name = $('input', node).value.trim() || shelf.name; await db.put('shelves', shelf); draw(); render(); },
     async drop() { await db.del('shelves', shelf.id); await back(); render(); },
   });
-  draw();
+  await draw();
+  if (await syncShelf(shelf, importFile)) { draw(); render(); }
 }
 
 on(app, {
@@ -209,7 +233,20 @@ on(app, {
     on(node, { close: back, async open(x) { await back(); read(x.dataset.id); } });
   },
   newshelf() {
-    const node = sheet(`<h2>New shelf</h2><input class="field" aria-label="Shelf name" placeholder="Name"><button class="btn pri" data-act="create">Create</button>`, {
+    const node = sheet(`<h2>New shelf</h2><input class="field" aria-label="Shelf name" placeholder="Name"><button class="btn pri" data-act="create">Create</button>
+      ${hasStorage() ? '<button class="btn" data-act="linked">Create from a phone folder</button>' : ''}`, {
+      async linked() {
+        const typed = $('input', node).value.trim();
+        await back();
+        browse(async folder => {
+          const shelf = { id: uid(), name: typed || folder.split('/').pop(), books: [], folder };
+          await db.put('shelves', shelf);
+          toast('Adding books from the folder…');
+          const added = await syncShelf(shelf, importFile);
+          toast(`${added} books added to ${shelf.name}.`);
+          render();
+        }, { pickFolder: true });
+      },
       async create() {
         const name = $('input', node).value.trim();
         if (!name) return;
@@ -223,11 +260,25 @@ on(app, {
   reveal: b => $('.ta', b).classList.toggle('hidden'),
   async dropword(b) { await db.del('notes', b.dataset.id); render(); },
   look: () => readingSettings(render),
+  cat,
+  lang(b) { settings.lang = b.dataset.v; saveSettings(); location.reload(); },
+  greeted() { greeted(); render(); },
+  snow() { settings.snow = settings.snow === 'off' ? 'on' : 'off'; saveSettings(); snow(); render(); },
 });
 
 app.addEventListener('change', e => {
   const key = e.target.dataset.setting;
   if (key) { settings[key] = e.target.value.trim(); saveSettings(); }
 });
+
+snow();
+// Tapping the home screen widget opens the book read last.
+async function openLast() {
+  if (document.querySelector('.reader, .pdf')) return;
+  const last = (await db.all('books')).filter(b => b.lastRead).sort((a, b) => b.lastRead - a.lastRead)[0];
+  if (last) read(last.id);
+}
+window.libooOpen = openLast;
+if (window.LibooNative?.takeWidgetOpen?.()) openLast();
 
 render().catch(error => { app.textContent = 'Liboo could not open its storage: ' + error.message; });

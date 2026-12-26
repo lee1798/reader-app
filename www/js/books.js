@@ -1,5 +1,6 @@
 // Turns EPUB, TXT and HTML files into clean chapters.
 import * as db from './db.js';
+import { readPdf } from './pdf.js';
 
 const PART_LIMIT = 40000;   // characters; bigger chapters are split so pages stay fast
 const KEEP = new Set('p h1 h2 h3 h4 h5 h6 div section blockquote ul ol li em i strong b u s br hr sup sub span a img table tbody tr td th pre code figure figcaption'.split(' '));
@@ -149,7 +150,7 @@ async function readPlain(book, buffer, isHtml) {
 
 export async function importFile(file, progress) {
   const ext = file.name.split('.').pop().toLowerCase();
-  if (!['epub', 'txt', 'html', 'htm'].includes(ext)) throw new Error('Only EPUB, TXT and HTML files work for now.');
+  if (!['epub', 'txt', 'html', 'htm', 'pdf'].includes(ext)) throw new Error('Only EPUB, PDF, TXT and HTML files work.');
   if (!file.size) throw new Error('The file is empty.');
   const buffer = await file.arrayBuffer();
   const hash = await crypto.subtle.digest('SHA-256', buffer);
@@ -163,8 +164,9 @@ export async function importFile(file, progress) {
   };
   try {
     if (ext === 'epub') await readEpub(book, buffer, progress);
+    else if (ext === 'pdf') await readPdf(book, file);
     else await readPlain(book, buffer, ext !== 'txt');
-    if (!book.lengths.length) throw new Error('No readable text was found.');
+    if (!book.lengths.length && !book.pages) throw new Error('No readable text was found.');
     await db.put('books', book);       // written last, so a failed import never shows up
   } catch (error) {
     await db.deleteBook(id);

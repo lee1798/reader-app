@@ -37,6 +37,19 @@ export async function openReader(bookId, onExit) {
 
   on(root, actions);
   gestures(root);
+  let waiting;
+  r.view.addEventListener('scroll', () => {          // continuous scrolling: keep the page number and place up to date
+    if (!scrolling() || r.busy) return;
+    clearTimeout(waiting);
+    waiting = setTimeout(() => {
+      if (!r) return;
+      const bottom = r.view.scrollTop + r.view.clientHeight >= r.view.scrollHeight - 4;
+      r.page = bottom ? r.pages - 1 : Math.min(r.pages - 1, Math.floor(r.view.scrollTop / r.step));
+      r.off = firstOffset();
+      status();
+      save();
+    }, 120);
+  }, { passive: true });
   $('input[type=range]', root).addEventListener('change', e => goPage(Number(e.target.value)));
   document.addEventListener('selectionchange', showSelection, { signal: listeners.signal });
   addEventListener('resize', () => relayout(), { signal: listeners.signal });
@@ -53,6 +66,10 @@ export async function openReader(bookId, onExit) {
   await document.fonts.ready;
   await show(book.pos.ch, { off: book.pos.off });
   measureAll();
+  if (!localStorage.getItem('liboo-hints')) {
+    localStorage.setItem('liboo-hints', '1');
+    sheet(`<h2>How to read</h2><p><b>Turn pages:</b> swipe, or tap the left or right edge.</p><p><b>Tamil meaning:</b> tap a word.</p><p><b>Menu:</b> tap the top, the bottom or the page number.</p><p><b>Text size:</b> pinch with two fingers.</p><button class="btn pri" data-act="ok">Got it</button>`, { ok: back });
+  }
 }
 
 function close() {
@@ -71,6 +88,7 @@ function applyLook() {
   st.setProperty('--font', FONTS[s.font] || `"${s.font}", Georgia, serif`);
   st.setProperty('--hyphen', s.hyphen);
   r.root.classList.toggle('clean', s.clean === 'on');
+  r.root.classList.toggle('scrolling', s.anim === 'scroll');
   st.setProperty('--size', s.size + 'px');
   st.setProperty('--line', s.line);
   st.setProperty('--margin', s.margin + 'px');
@@ -98,7 +116,7 @@ function chapterBar() {
 // ---- page turn animations: a copy of the old page moves while the new page appears ----
 function snapshot() {
   r.root.querySelectorAll('.ghost').forEach(n => n.remove());
-  if (settings.anim === 'none' || matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+  if (settings.anim === 'none' || scrolling() || matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
   const ghost = r.view.cloneNode(true);
   ghost.classList.add('ghost');
   ghost.setAttribute('aria-hidden', 'true');
@@ -119,7 +137,13 @@ function animate(ghost, direction, from) {
   if (mode !== 'withdraw') r.view.animate([{ transform: move(direction * size + from) }, { transform: move(0) }], options);
 }
 
+const scrolling = () => settings.anim === 'scroll';
 function setColumns(box) {
+  if (scrolling()) {
+    Object.assign(box.style, { width: r.view.clientWidth + 'px', height: 'auto', columnWidth: 'auto', columnGap: '0' });
+    box.querySelectorAll('img').forEach(img => { img.style.maxHeight = r.view.clientHeight - 8 + 'px'; });
+    return r.view.clientHeight;
+  }
   const width = r.view.clientWidth, gap = settings.margin * 2;
   const two = width > 700 && width > r.view.clientHeight;
   Object.assign(box.style, {
@@ -129,7 +153,7 @@ function setColumns(box) {
   box.querySelectorAll('img').forEach(img => { img.style.maxHeight = r.view.clientHeight - 8 + 'px'; });
   return width + gap;
 }
-const countPages = box => Math.max(1, Math.ceil((box.scrollWidth + settings.margin * 2 - 1) / (r.view.clientWidth + settings.margin * 2)));
+const countPages = box => scrolling() ? Math.max(1, Math.ceil((box.scrollHeight - 2) / r.view.clientHeight)) : Math.max(1, Math.ceil((box.scrollWidth + settings.margin * 2 - 1) / (r.view.clientWidth + settings.margin * 2)));
 
 // Loads one chapter and jumps to a character offset, an anchor, or the last page.
 async function show(ch, at = {}) {
@@ -164,12 +188,26 @@ async function show(ch, at = {}) {
   else if (anchor) page = pageOfRect(anchor.getBoundingClientRect());
   else if (at.off) page = pageOfOffset(at.off);
   setPage(page);
+  if (scrolling() && at.off) {                    // go to the exact line, not just the screenful that holds it
+    const rect = rangeAt(textNodes(), at.off).getClientRects()[0];
+    if (rect) {
+      r.view.scrollTop = rect.top - r.flow.getBoundingClientRect().top;
+      r.page = Math.min(r.pages - 1, Math.floor((r.view.scrollTop + 4) / r.step));
+      status();
+    }
+  }
   if (at.off !== undefined) r.off = at.off;     // keep the exact place through font changes
 }
 
 function setPage(page) {
   r.page = Math.max(0, Math.min(page, r.pages - 1));
-  r.flow.style.transform = `translateX(${-r.page * r.step}px)`;
+  if (scrolling()) {
+    r.flow.style.transform = 'none';
+    r.view.scrollTop = r.page * r.step;
+  } else {
+    r.flow.style.transform = `translateX(${-r.page * r.step}px)`;
+    r.view.scrollTop = 0;
+  }
   r.view.style.transform = 'none';
   r.off = firstOffset();
   status();
@@ -217,7 +255,10 @@ function rangeAt(nodes, off) {
   range.setEnd(nodes[i].node, Math.max(0, at) + 1);
   return range;
 }
-const pageOfRect = rect => Math.floor((rect.left - r.flow.getBoundingClientRect().left + 1) / r.step);
+const pageOfRect = rect => {
+  const flow = r.flow.getBoundingClientRect();
+  return Math.floor((scrolling() ? rect.top - flow.top + 4 : rect.left - flow.left + 1) / r.step);
+};
 function pageOfOffset(off) {
   const nodes = textNodes();
   if (!nodes.length) return 0;
@@ -225,12 +266,13 @@ function pageOfOffset(off) {
 }
 function firstOffset() {
   const nodes = textNodes();
-  if (!nodes.length || !r.page) return 0;
+  if (!nodes.length || (!r.page && !scrolling())) return 0;
   let low = 0, high = nodes.at(-1).start + nodes.at(-1).node.length;
   while (low < high) {                                   // binary search for the first letter on this page
     const mid = (low + high) >> 1;
     const rect = rangeAt(nodes, mid).getClientRects()[0];
-    if (rect && pageOfRect(rect) < r.page) low = mid + 1; else high = mid;
+    const hidden = rect && (scrolling() ? rect.top < r.view.getBoundingClientRect().top - 2 : pageOfRect(rect) < r.page);
+    if (hidden) low = mid + 1; else high = mid;
   }
   return low;
 }
@@ -268,6 +310,7 @@ function save() {
   if (!r || r.off === undefined) return;
   r.book.pos = { ch: r.ch, off: r.off };
   db.put('books', r.book);
+  native('updateWidget', r.book.title, r.book.percent);
 }
 
 // Counts the real pages of every chapter in the background, a little at a time.
@@ -291,6 +334,7 @@ async function relayout() {
   if (!r) return;
   const off = r.off;
   applyLook();
+  r.view.scrollTop = 0;
   r.counts = [];
   await show(r.ch, { off });
   if (r) measureAll();
@@ -357,7 +401,7 @@ function gestures(view) {
       start.drag = true;
       view.setPointerCapture(e.pointerId);
     }
-    if (start.drag && settings.anim !== 'none' && settings.anim !== 'vertical') r.view.style.transform = `translateX(${dx}px)`;
+    if (start.drag && !['none', 'vertical', 'scroll'].includes(settings.anim)) r.view.style.transform = `translateX(${dx}px)`;
   });
   view.addEventListener('pointercancel', e => { lift(e); if (start?.drag) setPage(r.page); start = null; });
   view.addEventListener('pointerup', e => {
@@ -563,19 +607,31 @@ async function share(text) {
 export async function readingSettings(changed) {
   const fonts = await db.all('fonts');
   const chips = (key, options) => `<div class="chips">${options.map(([v, label]) => `<button class="chip ${String(settings[key]) === String(v) ? 'active' : ''}" data-act="set" data-k="${key}" data-v="${v}">${label}</button>`).join('')}</div>`;
-  const slider = (key, label, min, max, step) => `<label class="slider">${label}<input type="range" data-k="${key}" min="${min}" max="${max}" step="${step}" value="${settings[key]}"></label>`;
+  const slider = (key, label, min, max, step) => `<div class="slider"><span>${label}</span><button class="ib" data-act="step" data-k="${key}" data-d="-1" aria-label="Less ${label}">−</button><input type="range" aria-label="${label}" data-k="${key}" min="${min}" max="${max}" step="${step}" value="${settings[key]}"><button class="ib" data-act="step" data-k="${key}" data-d="1" aria-label="More ${label}">+</button></div>`;
   const node = sheet(`<h2>Reading settings</h2>
     <div class="swatches">${['white', 'rose', 'sepia', 'dark', 'black'].map(t => `<button data-act="set" data-k="theme" data-v="${t}" data-theme="${t}" class="${settings.theme === t ? 'active' : ''}" aria-label="${t} theme"></button>`).join('')}</div>
     ${chips('font', [['serif', 'Lora'], ['classic', 'Merriweather'], ['sans', 'Inter'], ...fonts.map(f => [esc(f.name), esc(f.name)])])}
     <label class="btn filebtn">Add your own font<input type="file" accept=".ttf,.otf,.woff,.woff2" hidden></label>
     ${slider('size', 'Size', 12, 34, 1)}${slider('line', 'Line spacing', 1.2, 2.2, .1)}${slider('margin', 'Margins', 8, 48, 2)}${slider('bright', 'Brightness', 30, 100, 5)}
     ${chips('align', [['left', 'Left'], ['justify', 'Justify']])}
-    <b>Page turn</b>${chips('anim', [['slide', 'Shift'], ['overlay', 'Overlay'], ['withdraw', 'Withdraw'], ['vertical', 'Vertical'], ['none', 'None']])}
+    <b>Page turn</b>${chips('anim', [['slide', 'Shift'], ['overlay', 'Overlay'], ['withdraw', 'Withdraw'], ['vertical', 'Vertical'], ['scroll', 'Scrolling'], ['none', 'None']])}
+    <button class="btn" data-act="zones">Show tap zones</button>
     <b>Edge taps</b>${chips('zones', [['normal', 'Right is next'], ['left', 'Left is next']])}
     <b>Volume buttons turn pages</b>${chips('volume', [['on', 'On'], ['off', 'Off']])}
     <b>Orientation</b>${chips('orient', [['auto', 'Auto'], ['portrait', 'Portrait'], ['landscape', 'Landscape']])}
     <b>Word breaking (hyphens)</b>${chips('hyphen', [['auto', 'On'], ['manual', 'Off']])}
     <b>Text and nothing more</b>${chips('clean', [['off', 'Off'], ['on', 'On']])}`, {
+    step(b) {
+      const input = node.querySelector(`input[data-k="${b.dataset.k}"]`);
+      b.dataset.d > 0 ? input.stepUp() : input.stepDown();
+      input.dispatchEvent(new Event('change'));
+    },
+    zones() {
+      const left = settings.zones === 'left';
+      const guide = el(`<div class="zones" aria-hidden="true"><div>${left ? 'Next' : 'Previous'}</div><div>Word or menu</div><div>${left ? 'Previous' : 'Next'}</div></div>`);
+      document.body.append(guide);
+      setTimeout(() => guide.remove(), 2500);
+    },
     set(b) {
       const k = b.dataset.k;
       settings[k] = b.dataset.v;
