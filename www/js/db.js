@@ -4,7 +4,7 @@ let handle;
 
 export function open() {
   return handle ||= new Promise((resolve, reject) => {
-    const req = indexedDB.open('gist', 1);
+    const req = indexedDB.open('liboo', 1);
     req.onupgradeneeded = () => {
       const db = req.result;
       db.createObjectStore('books', { keyPath: 'id' });
@@ -12,6 +12,7 @@ export function open() {
       db.createObjectStore('images');
       db.createObjectStore('notes', { keyPath: 'id' }).createIndex('book', 'bookId');
       db.createObjectStore('shelves', { keyPath: 'id' });
+      db.createObjectStore('fonts', { keyPath: 'name' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);

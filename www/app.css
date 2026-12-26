@@ -59,7 +59,7 @@ input[type=range]{accent-color:var(--accent);height:36px;width:100%}
 /* reader */
 .reader{overflow:hidden;touch-action:none;background:var(--paper)}
 .view{position:absolute;left:var(--margin);right:var(--margin);top:calc(20px + env(safe-area-inset-top));bottom:calc(46px + env(safe-area-inset-bottom));overflow:clip;outline:0}
-.flow,.measure{column-fill:auto;font-family:var(--font),'Noto Sans Tamil';font-size:var(--size);line-height:var(--line);text-align:var(--align);overflow-wrap:break-word;hyphens:auto}
+.flow,.measure{column-fill:auto;font-family:var(--font),'Noto Sans Tamil';font-size:var(--size);line-height:var(--line);text-align:var(--align);overflow-wrap:break-word;hyphens:var(--hyphen,auto)}
 .measure{position:absolute;left:0;top:0;visibility:hidden;pointer-events:none}
 .flow p,.measure p{margin:0 0 .8em}.flow img{max-width:100%;height:auto;object-fit:contain;break-inside:avoid}.imgspace{height:40vh}
 .flow table,.measure table{max-width:100%;font-size:.8em}.flow pre,.measure pre{white-space:pre-wrap}
@@ -77,3 +77,12 @@ input[type=range]{accent-color:var(--accent);height:36px;width:100%}
 .skeleton i{display:block;height:14px;border-radius:7px;background:var(--line);margin-bottom:18px;animation:pulse 1s ease-in-out .6s infinite alternate both}@keyframes pulse{from{opacity:0}to{opacity:1}}
 .zoom{background:#000;color:#fff;z-index:10}.zoom .ib{position:fixed;top:12px;left:12px;background:#0008;z-index:1}.zoombox{min-height:100%;overflow:auto;display:flex;align-items:safe center}.zoombox img{width:100%;margin:auto}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.icon{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
+.ib{display:inline-flex;align-items:center;justify-content:center}.fab .icon{width:28px;height:28px}
+.view{background:var(--paper)}.ghost{pointer-events:none}
+.clean .status{display:none}.clean .view{bottom:calc(14px + env(safe-area-inset-bottom))}
+.chapbar{display:flex;gap:2px;height:6px;margin-top:8px}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.tile{text-align:left;align-self:start}.tile .title{font-size:13px;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cover.tilecover{display:block;width:100%;height:auto;aspect-ratio:2/3}
+.coverbtn{align-self:center}
+.filebtn{display:flex;align-items:center;justify-content:center;font-size:14px}

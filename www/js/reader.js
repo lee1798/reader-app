@@ -1,6 +1,6 @@
 // The reading screen: one chapter in memory at a time, laid out as columns, one column per page.
 import * as db from './db.js';
-import { $, el, esc, on, screen, sheet, back, toast, settings, saveSettings, uid, today } from './util.js';
+import { $, el, esc, on, screen, sheet, back, toast, settings, saveSettings, uid, today, native, icon, zoom, loadFont } from './util.js';
 import { translate } from './translate.js';
 
 const FONTS = { serif: 'Lora, Georgia, serif', sans: 'Inter, Roboto, sans-serif', classic: 'Merriweather, "Times New Roman", serif' };
@@ -14,12 +14,13 @@ export async function openReader(bookId, onExit) {
     <div class="view" tabindex="0" aria-label="Book page"><div class="flow"><div class="skeleton">${'<i></i>'.repeat(14)}</div></div></div>
     <div class="measure" aria-hidden="true"></div>
     <div class="status"><span class="chapname"></span><button data-act="chrome" class="counter"></button></div>
-    <header class="top"><button class="ib" data-act="exit" aria-label="Back">‹</button><h1>${esc(book.title)}</h1><button class="ib" data-act="bookmark" aria-label="Bookmark">⚑</button></header>
+    <header class="top"><button class="ib" data-act="exit" aria-label="Back">${icon('back')}</button><h1>${esc(book.title)}</h1><button class="ib" data-act="bookmark" aria-label="Bookmark">${icon('bookmark')}</button></header>
     <footer class="bottom">
       <div class="between"><span class="chapname"></span><span class="percent"></span></div>
+      <div class="chapbar" aria-hidden="true"></div>
       <input type="range" min="1" value="1" aria-label="Go to page">
       <div class="between"><button class="ib" data-act="prevch" aria-label="Previous chapter">«</button><b class="counter"></b><button class="ib" data-act="nextch" aria-label="Next chapter">»</button></div>
-      <nav><button data-act="contents">☰<span>Contents</span></button><button data-act="search">⌕<span>Search</span></button><button data-act="notes">✎<span>Notes</span></button><button data-act="settings">Aa<span>Settings</span></button></nav>
+      <nav><button data-act="contents">${icon('contents')}<span>Contents</span></button><button data-act="search">${icon('search')}<span>Search</span></button><button data-act="notes">${icon('notes')}<span>Notes</span></button><button data-act="settings">Aa<span>Settings</span></button></nav>
     </footer>
     <button class="backjump" data-act="jumpback" hidden></button>
     <div class="selbar" hidden><button data-act="sel-translate">Translate</button><button data-act="sel-copy">Copy</button><button data-act="sel-share">Share</button><button data-act="sel-highlight">Highlight</button></div>`,
@@ -44,7 +45,11 @@ export async function openReader(bookId, onExit) {
     if (e.key === 'ArrowLeft') turn(-1);
   }, { signal: listeners.signal });
 
+  for (const font of await db.all('fonts')) await loadFont(font).catch(() => {});
   applyLook();
+  applyDevice();
+  window.libooKey = direction => { if (document.body.lastElementChild === root) turn(direction); };
+  chapterBar();
   await document.fonts.ready;
   await show(book.pos.ch, { off: book.pos.off });
   measureAll();
@@ -52,6 +57,9 @@ export async function openReader(bookId, onExit) {
 
 function close() {
   save();
+  native('setVolumeKeys', false);
+  native('setOrientation', 'auto');
+  delete window.libooKey;
   r.stop();
   r.urls.forEach(URL.revokeObjectURL);
   r = null;
@@ -60,12 +68,55 @@ function close() {
 function applyLook() {
   const s = settings, st = r.root.style;
   r.root.dataset.theme = s.theme;
-  st.setProperty('--font', FONTS[s.font]);
+  st.setProperty('--font', FONTS[s.font] || `"${s.font}", Georgia, serif`);
+  st.setProperty('--hyphen', s.hyphen);
+  r.root.classList.toggle('clean', s.clean === 'on');
   st.setProperty('--size', s.size + 'px');
   st.setProperty('--line', s.line);
   st.setProperty('--margin', s.margin + 'px');
   st.setProperty('--align', s.align);
   st.setProperty('--dim', (100 - s.bright) / 140);
+}
+
+function applyDevice() {
+  native('setVolumeKeys', settings.volume === 'on');
+  native('setOrientation', settings.orient);
+}
+
+// One coloured block per chapter, sized by its length.
+function chapterBar() {
+  const starts = [...new Set(r.book.toc.map(t => t.ch))].sort((a, b) => a - b);
+  if (starts.length < 2 || starts.length > 120) return;
+  if (starts[0]) starts.unshift(0);
+  const colors = ['#7a2e8e', '#e8588a', '#a05ab5', '#f09ab8', '#5e2a6e'];
+  $('.chapbar', r.root).innerHTML = starts.map((from, i) => {
+    const size = r.book.lengths.slice(from, starts[i + 1]).reduce((a, b) => a + b, 0);
+    return `<i style="flex:${size} 1 0;background:${colors[i % colors.length]}"></i>`;
+  }).join('');
+}
+
+// ---- page turn animations: a copy of the old page moves while the new page appears ----
+function snapshot() {
+  r.root.querySelectorAll('.ghost').forEach(n => n.remove());
+  if (settings.anim === 'none' || matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+  const ghost = r.view.cloneNode(true);
+  ghost.classList.add('ghost');
+  ghost.setAttribute('aria-hidden', 'true');
+  r.view.before(ghost);
+  ghost.querySelector('.flow').scrollTop = 0;
+  return ghost;
+}
+function animate(ghost, direction, from) {
+  if (!ghost) return;
+  const mode = settings.anim, options = { duration: 260, easing: 'ease-out' };
+  const move = v => (mode === 'vertical' ? `translateY(${v}px)` : `translateX(${v}px)`);
+  const size = mode === 'vertical' ? innerHeight : innerWidth;
+  const coversOld = mode === 'overlay' || (mode === 'withdraw' && direction < 0);
+  if (mode === 'withdraw' && direction > 0) r.view.after(ghost);
+  const done = () => ghost.remove();
+  if (coversOld) return r.view.animate([{ transform: move(direction * size + from) }, { transform: move(0) }], options).finished.then(done, done);
+  ghost.animate([{ transform: move(from) }, { transform: move(-direction * size) }], { ...options, fill: 'forwards' }).finished.then(done, done);
+  if (mode !== 'withdraw') r.view.animate([{ transform: move(direction * size + from) }, { transform: move(0) }], options);
 }
 
 function setColumns(box) {
@@ -94,7 +145,8 @@ async function show(ch, at = {}) {
     await img.decode().catch(() => {});
   }
   if (!r || token !== r.token) return;
-  r.urls.forEach(URL.revokeObjectURL);
+  const old = r.urls;
+  setTimeout(() => old.forEach(URL.revokeObjectURL), 600);    // the turning page may still show them
   r.urls = urls;
   r.ch = ch;
   r.flow.style.transition = 'none';
@@ -111,31 +163,39 @@ async function show(ch, at = {}) {
   if (at.end) page = r.pages - 1;
   else if (anchor) page = pageOfRect(anchor.getBoundingClientRect());
   else if (at.off) page = pageOfOffset(at.off);
-  setPage(page, false);
+  setPage(page);
   if (at.off !== undefined) r.off = at.off;     // keep the exact place through font changes
 }
 
-function setPage(page, animate) {
+function setPage(page) {
   r.page = Math.max(0, Math.min(page, r.pages - 1));
-  r.flow.style.transition = animate && settings.anim === 'slide' ? 'transform .28s ease-out' : 'none';
   r.flow.style.transform = `translateX(${-r.page * r.step}px)`;
+  r.view.style.transform = 'none';
   r.off = firstOffset();
   status();
   save();
 }
 
-async function turn(direction) {
-  if (!r) return;
-  const next = r.page + direction;
-  if (next >= 0 && next < r.pages) return setPage(next, true);
-  const ch = r.ch + direction;
-  if (ch >= 0 && ch < r.book.lengths.length) return show(ch, direction > 0 ? {} : { end: true });
-  setPage(r.page, true);
+async function turn(direction, from = 0) {
+  if (!r || r.busy) return;
+  const next = r.page + direction, ch = r.ch + direction;
+  const inChapter = next >= 0 && next < r.pages;
+  if (inChapter || (ch >= 0 && ch < r.book.lengths.length)) {
+    const ghost = snapshot();
+    r.busy = true;
+    if (inChapter) setPage(next);
+    else await show(ch, direction > 0 ? {} : { end: true });
+    if (!r) return;
+    r.view.style.transform = 'none';
+    r.busy = false;
+    return animate(ghost, direction, from);
+  }
+  setPage(r.page);
   if (direction > 0 && !r.book.finished) {
     r.book.finished = true;
     save();
     sheet(`<h2>You finished it! ★</h2><p>${esc(r.book.title)}</p><button class="btn pri" data-act="ok">Done</button>`, { ok: back });
-  } else setPage(r.page, true);
+  }
 }
 
 // ---- positions: a place in the book is (chapter, character offset), so it survives font changes ----
@@ -244,7 +304,7 @@ async function goPage(target) {
     if (left <= pages || i === r.book.lengths.length - 1) {
       remember();
       await show(i);
-      return setPage(left - 1, false);
+      return setPage(left - 1);
     }
     left -= pages;
   }
@@ -260,32 +320,53 @@ async function jump(ch, at) { remember(); await show(ch, at); }
 
 // ---- touch: tap edges to turn, tap a word to translate, drag to swipe ----
 function gestures(view) {
-  let start = null;
-  // Listen on the whole screen so taps in the side margins also turn the page.
+  let start = null, pinch = null;
+  const fingers = new Map();
+  const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  const lift = e => {
+    fingers.delete(e.pointerId);
+    if (!pinch || fingers.size) return false;
+    const size = pinch.size;
+    pinch = null;
+    if (size !== settings.size) { settings.size = size; saveSettings(); relayout(); }
+    return true;
+  };
   view.addEventListener('pointerdown', e => {
     if (e.target.closest('button, .top, .bottom, .selbar')) return;
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (fingers.size === 2) {                                     // two fingers: change the text size
+      pinch = { from: spread() || 1, size: settings.size };
+      start = null;
+      r.view.style.transform = 'none';
+      return;
+    }
     start = { x: e.clientX, y: e.clientY, time: Date.now() };
   });
   view.addEventListener('pointermove', e => {
+    if (fingers.has(e.pointerId)) fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch) {
+      if (fingers.size === 2) {
+        pinch.size = Math.max(12, Math.min(34, Math.round(settings.size * spread() / pinch.from)));
+        toast(`Text size ${pinch.size}`);
+      }
+      return;
+    }
     if (!start || !window.getSelection().isCollapsed) return;
     const dx = e.clientX - start.x;
     if (!start.drag && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(e.clientY - start.y)) {
       start.drag = true;
       view.setPointerCapture(e.pointerId);
     }
-    if (start.drag && settings.anim === 'slide') {
-      r.flow.style.transition = 'none';
-      r.flow.style.transform = `translateX(${-r.page * r.step + dx}px)`;
-    }
+    if (start.drag && settings.anim !== 'none' && settings.anim !== 'vertical') r.view.style.transform = `translateX(${dx}px)`;
   });
-  view.addEventListener('pointercancel', () => { if (start?.drag) setPage(r.page, true); start = null; });
+  view.addEventListener('pointercancel', e => { lift(e); if (start?.drag) setPage(r.page); start = null; });
   view.addEventListener('pointerup', e => {
-    if (!start) return;
+    if (lift(e) || !start) return;
     const { x, time, drag } = start;
     const dx = e.clientX - x;
     start = null;
     if (drag) {
-      if (Math.abs(dx) > view.clientWidth * .1) turn(dx < 0 ? 1 : -1); else setPage(r.page, true);
+      if (Math.abs(dx) > view.clientWidth * .1) turn(dx < 0 ? 1 : -1, settings.anim === 'vertical' ? 0 : dx); else setPage(r.page);
     } else if (Date.now() - time < 350 && window.getSelection().isCollapsed) tap(e);
   });
   view.addEventListener('click', e => e.preventDefault());        // links are handled by tap()
@@ -296,10 +377,11 @@ function tap(e) {
   const link = e.target.closest('a');
   if (link?.dataset.file) return follow(link);
   const img = e.target.closest('img');
-  if (img) return zoom(img.src);
+  if (img) return zoom(img.src, 'Book image');
   const x = e.clientX / innerWidth, y = e.clientY / innerHeight;
-  if (x < .2) return turn(-1);
-  if (x > .8) return turn(1);
+  const side = settings.zones === 'left' ? -1 : 1;
+  if (x < .2) return turn(-side);
+  if (x > .8) return turn(side);
   const word = y > .1 && y < .9 && wordAt(e.clientX, e.clientY);
   if (word) return translate(word.text, r.book, () => highlight(word.start, word.end));
   r.root.classList.add('chrome');
@@ -333,15 +415,6 @@ async function follow(link) {
     if (note && note.textContent.length < 800) return sheet(`<h2>Footnote</h2><p>${esc(note.textContent)}</p>`);
   }
   jump(ch, { anchor });
-}
-
-function zoom(src) {
-  const node = screen(`<button class="ib" aria-label="Close">×</button><div class="zoombox"><img src="${esc(src)}" alt="Book image"></div>`);
-  node.classList.add('zoom');
-  $('button', node).onclick = back;
-  const img = $('img', node);
-  let scale = 1;
-  img.onclick = () => { scale = scale === 1 ? 2.5 : 1; img.style.width = scale * 100 + '%'; };
 }
 
 // ---- selection, highlights, bookmarks ----
@@ -398,7 +471,7 @@ function highlight(start, end) {
 
 // ---- panels ----
 function panel(title, body) {
-  const node = screen(`<div class="head"><button class="ib" data-close aria-label="Back">‹</button><h1>${title}</h1></div><div class="body">${body}</div>`);
+  const node = screen(`<div class="head"><button class="ib" data-close aria-label="Back">${icon('back')}</button><h1>${title}</h1></div><div class="body">${body}</div>`);
   $('[data-close]', node).onclick = back;
   return node;
 }
@@ -410,14 +483,23 @@ function contents() {
   on(node, { async go(b) { const t = toc[b.dataset.i]; await back(); jump(t.ch, { anchor: t.anchor }); } });
 }
 
+function remembered(add) {
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem('liboo-searches') || '[]'); } catch {}
+  if (add) localStorage.setItem('liboo-searches', JSON.stringify(list = [add, ...list.filter(q => q !== add)].slice(0, 6)));
+  return list;
+}
+
 function search() {
-  const node = panel('Search', `<form><input class="field" type="search" placeholder="Word, phrase or page number" aria-label="Search in book"></form><div class="results"></div>`);
+  const node = panel('Search', `<form><input class="field" type="search" placeholder="Word, phrase or page number" aria-label="Search in book"></form><div class="history"></div><div class="results"></div>`);
   const results = $('.results', node);
   let hits = [];
   $('form', node).onsubmit = async e => {
     e.preventDefault();
     const query = $('input', node).value.trim();
     if (!query) return;
+    remembered(query);
+    drawHistory();
     hits = [];
     results.textContent = 'Searching…';
     for (let ch = 0; ch < r.book.lengths.length && hits.length < 100; ch++) {
@@ -432,7 +514,12 @@ function search() {
       + `<p class="sm">${hits.length}${hits.length === 100 ? '+' : ''} results</p>`
       + hits.map((h, i) => `<button class="row text" data-act="hit" data-i="${i}">…${h.html}…</button>`).join('');
   };
+  const drawHistory = () => {
+    $('.history', node).innerHTML = `<div class="chips">${remembered().map(q => `<button class="chip" data-act="again" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`;
+  };
+  drawHistory();
   on(node, {
+    again(b) { $('input', node).value = b.dataset.q; $('form', node).requestSubmit(); },
     async hit(b) { const h = hits[b.dataset.i]; await back(); jump(h.ch, { off: h.off }); },
     async page(b) { await back(); goPage(Number(b.dataset.p)); },
   });
@@ -473,15 +560,22 @@ async function share(text) {
   }
 }
 
-export function readingSettings(changed) {
+export async function readingSettings(changed) {
+  const fonts = await db.all('fonts');
   const chips = (key, options) => `<div class="chips">${options.map(([v, label]) => `<button class="chip ${String(settings[key]) === String(v) ? 'active' : ''}" data-act="set" data-k="${key}" data-v="${v}">${label}</button>`).join('')}</div>`;
   const slider = (key, label, min, max, step) => `<label class="slider">${label}<input type="range" data-k="${key}" min="${min}" max="${max}" step="${step}" value="${settings[key]}"></label>`;
   const node = sheet(`<h2>Reading settings</h2>
     <div class="swatches">${['white', 'rose', 'sepia', 'dark', 'black'].map(t => `<button data-act="set" data-k="theme" data-v="${t}" data-theme="${t}" class="${settings.theme === t ? 'active' : ''}" aria-label="${t} theme"></button>`).join('')}</div>
-    ${chips('font', [['serif', 'Lora'], ['classic', 'Merriweather'], ['sans', 'Inter']])}
+    ${chips('font', [['serif', 'Lora'], ['classic', 'Merriweather'], ['sans', 'Inter'], ...fonts.map(f => [esc(f.name), esc(f.name)])])}
+    <label class="btn filebtn">Add your own font<input type="file" accept=".ttf,.otf,.woff,.woff2" hidden></label>
     ${slider('size', 'Size', 12, 34, 1)}${slider('line', 'Line spacing', 1.2, 2.2, .1)}${slider('margin', 'Margins', 8, 48, 2)}${slider('bright', 'Brightness', 30, 100, 5)}
     ${chips('align', [['left', 'Left'], ['justify', 'Justify']])}
-    ${chips('anim', [['slide', 'Slide'], ['none', 'No animation']])}`, {
+    <b>Page turn</b>${chips('anim', [['slide', 'Shift'], ['overlay', 'Overlay'], ['withdraw', 'Withdraw'], ['vertical', 'Vertical'], ['none', 'None']])}
+    <b>Edge taps</b>${chips('zones', [['normal', 'Right is next'], ['left', 'Left is next']])}
+    <b>Volume buttons turn pages</b>${chips('volume', [['on', 'On'], ['off', 'Off']])}
+    <b>Orientation</b>${chips('orient', [['auto', 'Auto'], ['portrait', 'Portrait'], ['landscape', 'Landscape']])}
+    <b>Word breaking (hyphens)</b>${chips('hyphen', [['auto', 'On'], ['manual', 'Off']])}
+    <b>Text and nothing more</b>${chips('clean', [['off', 'Off'], ['on', 'On']])}`, {
     set(b) {
       const k = b.dataset.k;
       settings[k] = b.dataset.v;
@@ -491,6 +585,23 @@ export function readingSettings(changed) {
     },
   });
   node.classList.add('clear');
+  $('input[type=file]', node).addEventListener('change', async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const name = file.name.replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{N} _-]/gu, '') || 'My font';
+    try {
+      const font = { name, data: await file.arrayBuffer() };
+      await loadFont(font);
+      await db.put('fonts', font);
+      settings.font = name;
+      saveSettings();
+      changed();
+      back();
+      toast(`${name} added.`);
+    } catch {
+      toast('That font file could not be read.');
+    }
+  });
   node.querySelectorAll('input[type=range]').forEach(input => input.addEventListener('change', () => {
     settings[input.dataset.k] = Number(input.value);
     saveSettings();
@@ -502,7 +613,7 @@ const actions = {
   exit: back,
   chrome: () => r.root.classList.toggle('chrome'),
   contents, search, notes: () => notes(),
-  settings: () => readingSettings(relayout),
+  settings: () => readingSettings(() => { applyDevice(); relayout(); }),
   async bookmark() {
     const existing = r.notes.find(n => n.type === 'bookmark' && n.ch === r.ch && pageOfOffset(n.start) === r.page);
     if (existing) {

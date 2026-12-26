@@ -2,7 +2,7 @@
 import * as db from './db.js';
 import { importFile } from './books.js';
 import { openReader, readingSettings } from './reader.js';
-import { $, el, esc, on, screen, sheet, back, toast, settings, saveSettings, uid, today } from './util.js';
+import { $, el, esc, on, screen, sheet, back, toast, settings, saveSettings, uid, today, icon, zoom } from './util.js';
 
 const app = $('#app');
 const state = { tab: 'library', view: 'books', sort: 'lastRead', selected: null, query: '', covers: new Map() };
@@ -22,7 +22,7 @@ async function bookRow(book) {
   const picked = state.selected?.has(book.id);
   return `<div class="bookrow ${picked ? 'active' : ''}"><button class="row" data-act="open" data-id="${book.id}">${state.selected ? `<span class="check">${picked ? '✓' : ''}</span>` : ''}${await cover(book)}
     <span class="grow"><span class="title">${esc(book.title)}</span><small>${esc(book.author)} · ${book.finished ? 'Finished' : book.percent + '%'}</small>${bar(book)}</span></button>
-    ${state.selected ? '' : `<button class="ib flat" data-act="menu" data-id="${book.id}" aria-label="Options for ${esc(book.title)}">⋮</button>`}</div>`;
+    ${state.selected ? '' : `<button class="ib flat" data-act="menu" data-id="${book.id}" aria-label="Options for ${esc(book.title)}">${icon('more')}</button>`}</div>`;
 }
 
 const sortBooks = books => books.sort((a, b) =>
@@ -32,18 +32,21 @@ async function libraryPage() {
   const books = sortBooks(await db.all('books'));
   if (state.view === 'shelves') {
     const shelves = await db.all('shelves');
-    return `<div class="between"><h1>Library</h1><button class="ib" data-act="newshelf" aria-label="New shelf">+</button></div>${viewChips()}
+    return `<div class="between"><h1>Library</h1><button class="ib" data-act="newshelf" aria-label="New shelf">${icon('plus')}</button></div>${viewChips()}
       ${shelves.map(s => `<button class="card row" data-act="shelf" data-id="${s.id}"><span class="grow"><span class="title">${esc(s.name)}</span><small>${s.books.length} books</small></span>›</button>`).join('') || '<p class="sm">No shelves yet. Tap + to create one.</p>'}`;
   }
   const last = [...books].filter(b => b.lastRead).sort((a, b) => b.lastRead - a.lastRead)[0];
   const rows = await Promise.all(books.map(bookRow));
+  const recent = books.filter(b => b.lastRead && b !== last).sort((a, b) => b.lastRead - a.lastRead).slice(0, 3);
+  const tiles = await Promise.all(recent.map(async b => `<button class="tile" data-act="open" data-id="${b.id}">${await cover(b, 'tilecover')}<span class="title">${esc(b.title)}</span>${bar(b)}</button>`));
   return `${state.selected
-    ? `<div class="between"><button class="ib" data-act="unselect" aria-label="Stop selecting">×</button><h1>${state.selected.size} selected</h1><button class="link" data-act="selectall">All</button></div>`
-    : `<div class="between"><h1>Library</h1><span class="chips"><button class="ib" data-act="sort" aria-label="Sort">⇅</button><button class="ib" data-act="find" aria-label="Search">⌕</button></span></div>${viewChips()}`}
+    ? `<div class="between"><button class="ib" data-act="unselect" aria-label="Stop selecting">${icon('close')}</button><h1>${state.selected.size} selected</h1><button class="link" data-act="selectall">All</button></div>`
+    : `<div class="between"><h1>Library</h1><span class="chips"><button class="ib" data-act="sort" aria-label="Sort">${icon('sort')}</button><button class="ib" data-act="find" aria-label="Search">${icon('search')}</button></span></div>${viewChips()}`}
     ${!state.selected && last ? `<button class="card row recent" data-act="open" data-id="${last.id}">${await cover(last, 'big')}<span class="grow"><small>CONTINUE READING</small><span class="title big">${esc(last.title)}</span><small>${esc(last.author)}</small>${bar(last)}<small>${last.percent}%</small></span></button>` : ''}
+    ${!state.selected && tiles.length ? `<b>Recently read</b><div class="tiles">${tiles.join('')}</div>` : ''}
     ${books.length ? `<div class="between"><b>All books · ${books.length}</b>${state.selected ? '' : '<button class="link" data-act="select">Select</button>'}</div>${rows.join('')}`
       : '<div class="empty"><h2>No books yet</h2><p>Add an EPUB, TXT or HTML file from your phone.</p><button class="btn pri" data-act="add">Add a book</button></div>'}
-    ${state.selected ? '<div class="actionbar"><button class="btn" data-act="toshelf">Add to shelf</button><button class="btn red" data-act="removeselected">Delete</button></div>' : '<button class="fab" data-act="add" aria-label="Add a book">+</button>'}`;
+    ${state.selected ? '<div class="actionbar"><button class="btn" data-act="toshelf">Add to shelf</button><button class="btn red" data-act="removeselected">Delete</button></div>' : `<button class="fab" data-act="add" aria-label="Add a book">${icon('plus')}</button>`}`;
 }
 const viewChips = () => `<div class="chips">${['books', 'shelves'].map(v => `<button class="chip ${state.view === v ? 'active' : ''}" data-act="view" data-v="${v}">${v === 'books' ? 'Books' : 'Shelves'}</button>`).join('')}</div>`;
 
@@ -54,7 +57,7 @@ async function cardsPage() {
 }
 
 function accountPage() {
-  return `<h1>Account</h1><div class="card"><b>Using Gist without an account</b><br><small>Your books and words stay on this phone.</small></div>
+  return `<h1>Account</h1><div class="card"><b>Using Liboo without an account</b><br><small>Your books and words stay on this phone.</small></div>
     <label>Gemini API key (for translation)<input class="field" type="password" data-setting="key" value="${esc(settings.key)}" autocomplete="off"></label>
     <label>Gemini model<input class="field" data-setting="model" value="${esc(settings.model)}" autocomplete="off"></label>
     <p class="sm">The key is saved only on this phone. Words you translate are sent to Google.</p>
@@ -65,8 +68,8 @@ async function render() {
   const html = await ({ library: libraryPage, cards: cardsPage, account: accountPage })[state.tab]();
   app.dataset.theme = settings.theme;
   document.body.dataset.theme = settings.theme;
-  app.innerHTML = `<main>${html}</main><nav class="tabbar">${[['library', '▤', 'Library'], ['cards', '▭', 'Cards'], ['account', '○', 'Account']]
-    .map(([id, icon, label]) => `<button class="${state.tab === id ? 'active' : ''}" data-act="tab" data-t="${id}">${icon}<span>${label}</span></button>`).join('')}</nav>`;
+  app.innerHTML = `<main>${html}</main><nav class="tabbar">${[['library', 'Library'], ['cards', 'Cards'], ['account', 'Account']]
+    .map(([id, label]) => `<button class="${state.tab === id ? 'active' : ''}" data-act="tab" data-t="${id}">${icon(id)}<span>${label}</span></button>`).join('')}</nav>`;
 }
 
 const read = id => openReader(id, () => setTimeout(render, 50));
@@ -130,13 +133,14 @@ async function shelfPicker(ids) {
 
 async function details(id) {
   const b = await db.get('books', id);
-  const node = screen(`<div class="head"><button class="ib" data-act="close" aria-label="Back">‹</button><h1>Book details</h1></div><div class="body center">
-    ${await cover(b, 'huge')}
+  const node = screen(`<div class="head"><button class="ib" data-act="close" aria-label="Back">${icon('back')}</button><h1>Book details</h1></div><div class="body center">
+    <button class="coverbtn" data-act="fullcover" aria-label="View full cover">${await cover(b, 'huge')}</button>
     <label>Title<input class="field" data-f="title" value="${esc(b.title)}"></label><label>Author<input class="field" data-f="author" value="${esc(b.author)}"></label>
     <p class="sm">${b.format} · ${(b.size / 1048576).toFixed(1)} MB · ${b.percent}% read</p>
     <button class="btn pri" data-act="save">Save changes</button><button class="btn" data-act="finish">${b.finished ? 'Mark as not finished' : 'Mark as finished'}</button><button class="btn red" data-act="delete">Delete</button></div>`);
   on(node, {
     close: back,
+    fullcover() { const img = $('img.huge', node); if (img) zoom(img.src, `Cover of ${b.title}`); },
     async save() {
       node.querySelectorAll('[data-f]').forEach(i => { b[i.dataset.f] = i.value.trim() || b[i.dataset.f]; });
       await db.put('books', b);
@@ -154,7 +158,7 @@ async function shelfScreen(id) {
   const draw = async () => {
     const books = (await db.all('books')).filter(b => shelf.books.includes(b.id));
     const rows = await Promise.all(books.map(async b => `<div class="bookrow"><button class="row" data-act="open" data-id="${b.id}">${await cover(b)}<span class="grow title">${esc(b.title)}</span></button><button class="link" data-act="take" data-id="${b.id}">Remove</button></div>`));
-    node.innerHTML = `<div class="head"><button class="ib" data-act="close" aria-label="Back">‹</button><h1>${esc(shelf.name)}</h1></div><div class="body">${rows.join('') || '<p class="sm">This shelf is empty. Add books from their ⋮ menu.</p>'}
+    node.innerHTML = `<div class="head"><button class="ib" data-act="close" aria-label="Back">${icon('back')}</button><h1>${esc(shelf.name)}</h1></div><div class="body">${rows.join('') || '<p class="sm">This shelf is empty. Add books from their ⋮ menu.</p>'}
       <label>Shelf name<input class="field" value="${esc(shelf.name)}"></label><button class="btn" data-act="rename">Rename</button><button class="btn red" data-act="drop">Delete shelf (books stay)</button></div>`;
   };
   on(node, {
@@ -195,7 +199,7 @@ on(app, {
     });
   },
   async find() {
-    const node = screen(`<div class="head"><button class="ib" data-act="close" aria-label="Back">‹</button><input class="field grow" type="search" placeholder="Title or author" aria-label="Search library"></div><div class="body"></div>`);
+    const node = screen(`<div class="head"><button class="ib" data-act="close" aria-label="Back">${icon('back')}</button><input class="field grow" type="search" placeholder="Title or author" aria-label="Search library"></div><div class="body"></div>`);
     const books = await db.all('books'), input = $('input', node);
     input.oninput = () => {
       const q = input.value.trim().toLowerCase();
@@ -226,4 +230,4 @@ app.addEventListener('change', e => {
   if (key) { settings[key] = e.target.value.trim(); saveSettings(); }
 });
 
-render().catch(error => { app.textContent = 'Gist could not open its storage: ' + error.message; });
+render().catch(error => { app.textContent = 'Liboo could not open its storage: ' + error.message; });
