@@ -5,10 +5,14 @@ import { openReader, readingSettings } from './reader.js';
 import { openPdf } from './pdf.js';
 import { browse, scan, syncShelf, readFile, hasStorage } from './files.js';
 import './i18n.js';
+import { scanPage } from './scan.js';
 import { snow, greeting, greeted, cat } from './extras.js';
 import { $, el, esc, on, screen, sheet, back, toast, settings, saveSettings, uid, today, icon, zoom } from './util.js';
 
 const app = $('#app');
+// Sharing needs the original file, so it is offered for books added by browsing or scanning the phone.
+const canShare = book => Boolean(book.path && window.LibooNative?.shareFile);
+const shareBook = book => { if (!window.LibooNative.shareFile(book.path)) toast('That file has moved or cannot be shared.'); };
 const state = { tab: 'library', view: 'books', sort: 'lastRead', selected: null, query: '', covers: new Map() };
 const SORTS = { lastRead: 'Last read', added: 'Date added', title: 'Title, A to Z', author: 'Author, A to Z', percent: 'Reading progress', size: 'File size' };
 
@@ -18,7 +22,7 @@ async function cover(book, size = '') {
     state.covers.set(book.id, blob ? URL.createObjectURL(blob) : null);
   }
   const url = state.covers.get(book.id);
-  return url ? `<img class="cover ${size}" src="${url}" alt="">` : `<span class="cover ${size}" style="background:${book.color}"></span>`;
+  return url ? `<img class="cover ${size}" src="${url}" alt="">` : `<span class="cover blank ${size}" style="background:${book.color}">${size ? `<b>${esc(book.title)}</b>` : ''}</span>`;
 }
 const bar = book => `<span class="bar"><i style="width:${book.percent}%"></i></span>`;
 
@@ -57,15 +61,32 @@ const viewChips = () => `<div class="chips">${['books', 'shelves'].map(v => `<bu
 
 async function cardsPage() {
   const words = (await db.all('notes')).filter(n => n.type === 'word');
-  return `<h1>Cards</h1><p class="sm">${words.length} saved words. Tap a card to see its meaning.</p>
-    ${words.map(w => `<div class="card"><button class="row" data-act="reveal"><span class="grow"><span class="title">${esc(w.text)}</span><small>${esc(w.bookTitle)}</small></span><span class="ta hidden">${esc(w.ta)}</span></button><button class="link red" data-act="dropword" data-id="${w.id}">Delete</button></div>`).join('') || '<p>Tap a word while reading, then save it here.</p>'}`;
+  return `<div class="between"><h1>Cards</h1>${words.length ? '<button class="chip active" data-act="practise">Practise</button>' : ''}</div><p class="sm">${words.length} saved words</p>
+    ${words.length ? `<div class="card words">${words.map(w => `<div class="between word"><span class="grow"><span class="title">${esc(w.text)}</span><small>${esc(w.bookTitle)}</small></span><span class="ta sm2">${esc(w.ta)}</span><button class="ib flat" data-act="dropword" data-id="${w.id}" aria-label="Delete ${esc(w.text)}">${icon('close')}</button></div>`).join('')}</div>`
+      : '<div class="empty"><h2>No words yet</h2><p>Select a word while reading, tap Translate, then save it here.</p></div>'}`;
+}
+
+// Shows the saved words one at a time, in a random order, with the meaning hidden.
+async function practise() {
+  const words = (await db.all('notes')).filter(n => n.type === 'word').sort(() => Math.random() - .5);
+  if (!words.length) return;
+  let at = 0, shown = false;
+  const node = screen('');
+  const draw = () => {
+    const w = words[at];
+    node.innerHTML = `<div class="head"><button class="ib" data-act="close" aria-label="Back">${icon('back')}</button><h1>${at + 1} of ${words.length}</h1></div>
+      <div class="body"><button class="card flash" data-act="flip"><span class="title big">${esc(w.text)}</span>${shown ? `<span class="ta">${esc(w.ta)}</span><span>${esc(w.meaning)}</span>` : '<small>Tap to see the meaning</small>'}</button>
+      <button class="btn pri" data-act="next">${at === words.length - 1 ? 'Finish' : 'Next word'}</button></div>`;
+  };
+  on(node, { close: back, flip() { shown = !shown; draw(); }, next() { if (at === words.length - 1) return back(); at++; shown = false; draw(); } });
+  draw();
 }
 
 function accountPage() {
-  return `<h1>Account</h1><div class="card"><b>Using Liboo without an account</b><br><small>Your books and words stay on this phone.</small></div>
+  return `<h1>Account</h1><div class="card row"><span class="avatar">${icon('account')}</span><span><b>Using Liboo without an account</b><small>Your books and words stay on this phone.</small></span></div>
     <label>Gemini API key (for translation)<input class="field" type="password" data-setting="key" value="${esc(settings.key)}" autocomplete="off"></label>
     <label>Gemini model<input class="field" data-setting="model" value="${esc(settings.model)}" autocomplete="off"></label>
-    <p class="sm">The key is saved only on this phone. Words you translate are sent to Google.</p>
+    <p class="sm">The key is saved only on this phone. Text you translate and pages you scan are sent to Google.</p>
     <button class="btn" data-act="look">Reading settings</button>
     <b>App language</b><div class="chips">${[['en', 'English'], ['ta', 'தமிழ்'], ['si', 'සිංහල']].map(([v, l]) => `<button class="chip ${settings.lang === v ? 'active' : ''}" data-act="lang" data-v="${v}">${l}</button>`).join('')}</div>
     <button class="btn" data-act="cat">Pet the cat</button>
@@ -76,8 +97,8 @@ async function render() {
   const html = await ({ library: libraryPage, cards: cardsPage, account: accountPage })[state.tab]();
   app.dataset.theme = settings.theme;
   document.body.dataset.theme = settings.theme;
-  app.innerHTML = `<main>${html}</main><nav class="tabbar">${[['library', 'Library'], ['cards', 'Cards'], ['account', 'Account']]
-    .map(([id, label]) => `<button class="${state.tab === id ? 'active' : ''}" data-act="tab" data-t="${id}">${icon(id)}<span>${label}</span></button>`).join('')}</nav>`;
+  app.innerHTML = `<main>${html}</main><nav class="tabbar">${[['library', 'Library'], ['cards', 'Cards'], ['scan', 'Scan'], ['account', 'Account']]
+    .map(([id, label]) => `<button class="${state.tab === id ? 'active' : ''}" data-act="${id === 'scan' ? 'scanpage' : 'tab'}" data-t="${id}">${icon(id)}<span>${label}</span></button>`).join('')}</nav>`;
 }
 
 async function read(id) {
@@ -88,9 +109,10 @@ async function read(id) {
 }
 
 function addSheet() {
-  sheet(`<h2>Add a book</h2><p class="sm">EPUB, PDF, TXT or HTML files. You can pick several.</p><button class="btn pri" data-act="pick">Choose files</button>
+  sheet(`<h2>Add a book</h2><p class="sm">EPUB, PDF, TXT or HTML files. You can pick several.</p><button class="btn pri" data-act="pick">Choose files</button><button class="btn" data-act="camera">${icon('camera')} Scan a printed page</button>
     ${hasStorage() ? '<button class="btn" data-act="files">Browse phone folders</button><button class="btn" data-act="scanphone">Scan the whole phone</button>' : ''}`, {
     async pick() { await back(); $('#file').click(); },
+    async camera() { await back(); scanPage(); },
     async files() { await back(); browse(importPicked); },
     async scanphone() { await back(); scan(importPicked); },
   });
@@ -211,8 +233,12 @@ on(app, {
   toshelf() { if (state.selected.size) shelfPicker([...state.selected]); },
   async menu(b) {
     const book = await db.get('books', b.dataset.id);
-    sheet(`<h2>${esc(book.title)}</h2><button class="row" data-act="info">Book details</button><button class="row" data-act="shelve">Add to shelf</button><button class="row red" data-act="remove">Delete</button>`, {
+    const row = (act, pic, label, extra = '') => `<button class="row ${extra}" data-act="${act}">${icon(pic)}<span>${label}</span></button>`;
+    sheet(`<div class="row">${await cover(book)}<span class="grow"><span class="title big">${esc(book.title)}</span><small>${esc(book.author)} · ${book.percent}%</small></span></div>
+      ${row('info', 'info', 'Book details')}${row('shelve', 'shelf', 'Add to shelf')}${row('finish', 'check', book.finished ? 'Mark as not finished' : 'Mark as finished')}${canShare(book) ? row('send', 'share', 'Share book file') : ''}${row('remove', 'trash', 'Delete', 'red')}`, {
+      async finish() { book.finished = !book.finished; await db.put('books', book); await back(); render(); },
       async info() { await back(); details(book.id); },
+      async send() { await back(); shareBook(book); },
       shelve: () => shelfPicker([book.id]),
       remove: () => confirmDelete([book.id]),
     });
@@ -257,7 +283,8 @@ on(app, {
     });
   },
   shelf: b => shelfScreen(b.dataset.id),
-  reveal: b => $('.ta', b).classList.toggle('hidden'),
+  practise,
+  scanpage: scanPage,
   async dropword(b) { await db.del('notes', b.dataset.id); render(); },
   look: () => readingSettings(render),
   cat,

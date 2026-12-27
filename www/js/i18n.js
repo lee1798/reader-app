@@ -19,6 +19,10 @@ const WORDS = {
   'Bookmarks': ['புக்மார்க்குகள்', 'පිටු සලකුණු'], 'Highlights': ['Highlight செய்தவை', 'උද්දීපන'], 'Highlight': ['Highlight', 'උද්දීපනය'], 'Translate': ['மொழிபெயர்', 'පරිවර්තනය'], 'Copy': ['Copy', 'පිටපත් කරන්න'], 'Share': ['பகிர்', 'බෙදාගන්න'],
   'Size': ['எழுத்தளவு', 'අකුරු ප්‍රමාණය'], 'Line spacing': ['வரி இடைவெளி', 'පේළි පරතරය'], 'Margins': ['ஓரங்கள்', 'මායිම්'], 'Brightness': ['வெளிச்சம்', 'දීප්තිය'], 'Left': ['இடது', 'වම'], 'Justify': ['இருபக்கச் சீர்', 'දෙපස සමාන'],
   'Page turn': ['பக்கம் திருப்பும் முறை', 'පිටු පෙරළීම'], 'Orientation': ['திரைத் திசை', 'තිර දිශාව'], 'On': ['On', 'සක්‍රීයයි'], 'Off': ['Off', 'අක්‍රීයයි'], 'Got it': ['புரிந்தது', 'තේරුණා'], 'How to read': ['எப்படி வாசிப்பது', 'කියවන ආකාරය'],
+  'Text': ['எழுத்து', 'අකුරු'], 'Layout': ['அமைப்பு', 'පිරිසැලසුම'], 'Controls': ['கட்டுப்பாடுகள்', 'පාලන'], 'Auto': ['Auto', 'ස්වයං'],
+  'Alignment': ['சீரமைப்பு', 'පෙළගැස්ම'], 'Add font': ['Font சேர்', 'අකුරු එක් කරන්න'], 'Edge taps': ['ஓரத் தட்டல்', 'දාර තට්ටු'], 'Scan a printed page': ['அச்சிட்ட பக்கத்தை scan செய்', 'මුද්‍රිත පිටුවක් scan කරන්න'],
+  'Share book file': ['புத்தகக் கோப்பைப் பகிர்', 'පොත් ගොනුව බෙදාගන්න'],
+  'Scan': ['Scan', 'ස්කෑන්'], 'Note': ['குறிப்பு', 'සටහන'], 'Words': ['சொற்கள்', 'වචන'], 'Practise': ['பயிற்சி', 'පුහුණුව'], 'Next word': ['அடுத்த சொல்', 'ඊළඟ වචනය'],
   'Pet the cat': ['பூனையைத் தடவு', 'පූසා අතගාන්න'], 'App language': ['App மொழி', 'යෙදුමේ භාෂාව'],
 };
 
@@ -32,7 +36,7 @@ function word(text) {
 
 function swap(node) {
   if (node.nodeType === 3) {
-    if (node.parentElement?.closest('.flow, .measure, .title, .quote, .results, .row.text, textarea')) return;
+    if (node.parentElement?.closest('.flow, .measure, .title, .quote, .results, .row.text, textarea, .scanned, .cover')) return;
     const next = word(node.data);
     if (next !== node.data) node.data = next;
     return;

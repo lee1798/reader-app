@@ -1,18 +1,25 @@
 package com.gayan.liboo;
 
 import android.Manifest;
+import android.content.ClipData;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.os.Bundle;
 import android.view.KeyEvent;
+import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import androidx.core.content.FileProvider;
 import com.getcapacitor.BridgeActivity;
 import java.io.File;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -47,6 +54,60 @@ public class MainActivity extends BridgeActivity {
             boolean wanted = getIntent().getBooleanExtra("openBook", false);
             getIntent().removeExtra("openBook");
             return wanted;
+        }
+
+        @JavascriptInterface
+        public void share(String text) {
+            Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
+            runOnUiThread(() -> startActivity(Intent.createChooser(send, "Share")));
+        }
+
+        // Offers a book file to other apps. They get read access to this one file only.
+        @JavascriptInterface
+        public boolean shareFile(String path) {
+            try {
+                File file = new File(path).getCanonicalFile();
+                String name = file.getName().toLowerCase();
+                if (!file.isFile() || !file.getPath().startsWith("/storage/") || !name.matches(".*\\.(epub|pdf|txt|html|htm)")) return false;
+                Uri uri = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".fileprovider", file);
+                String type = name.endsWith(".pdf") ? "application/pdf" : name.endsWith(".epub") ? "application/epub+zip"
+                        : name.endsWith(".txt") ? "text/plain" : "text/html";
+                Intent send = new Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                send.setClipData(ClipData.newRawUri(file.getName(), uri));
+                runOnUiThread(() -> startActivity(Intent.createChooser(send, "Share book").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)));
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        // Saves a text file into the Downloads folder.
+        @JavascriptInterface
+        public boolean saveText(String name, String text) {
+            if (Build.VERSION.SDK_INT < 29) return false;
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+            values.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+            try {
+                Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                    out.write(text.getBytes(StandardCharsets.UTF_8));
+                }
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        // -1 hands brightness back to the phone.
+        @JavascriptInterface
+        public void setBrightness(float value) {
+            runOnUiThread(() -> {
+                WindowManager.LayoutParams window = getWindow().getAttributes();
+                window.screenBrightness = value < 0 ? -1f : Math.max(0.02f, Math.min(1f, value));
+                getWindow().setAttributes(window);
+            });
         }
 
         @JavascriptInterface

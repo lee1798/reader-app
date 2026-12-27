@@ -12,7 +12,7 @@ export async function readFile({ path, name }) {
   const url = window.Capacitor.convertFileSrc(path.split('/').map(encodeURIComponent).join('/'));
   const response = await fetch(url);
   if (!response.ok) throw new Error('The file could not be read.');
-  return new File([await response.blob()], name);
+  return Object.assign(new File([await response.blob()], name), { path });   // the path lets the book be shared later
 }
 
 function allowed() {

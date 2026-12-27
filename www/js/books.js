@@ -1,8 +1,11 @@
 // Turns EPUB, TXT and HTML files into clean chapters.
 import * as db from './db.js';
 import { readPdf } from './pdf.js';
+import { openZip } from './zip.js';
 
 const PART_LIMIT = 40000;   // characters; bigger chapters are split so pages stay fast
+const PART_IMAGES = 12;     // and no more pictures than this are held at once
+const WHOLE_HASH = 32 * 1024 * 1024;
 const KEEP = new Set('p h1 h2 h3 h4 h5 h6 div section blockquote ul ol li em i strong b u s br hr sup sub span a img table tbody tr td th pre code figure figcaption'.split(' '));
 const DROP = new Set('script style iframe object embed form input button video audio link meta title head noscript template'.split(' '));
 const COLORS = ['#7a2e8e', '#e8588a', '#a05ab5', '#5e2a6e'];
@@ -37,18 +40,45 @@ function clean(node, out, path) {
   }
 }
 
+// Very large blocks are opened up, so that no part is too big for a phone to lay out.
+// Merged multi-volume books often wrap a whole volume in one or two boxes.
+function* pieces(node) {
+  for (const child of [...node.childNodes]) {
+    if (child.nodeType === 3 && child.length > PART_LIMIT) {
+      let rest = child.data;
+      while (rest) {
+        let cut = rest.length <= PART_LIMIT / 4 ? rest.length : rest.lastIndexOf(' ', PART_LIMIT / 4) + 1;
+        if (!cut) cut = PART_LIMIT / 4;
+        const p = document.createElement('p');
+        p.textContent = rest.slice(0, cut);
+        rest = rest.slice(cut);
+        yield p;
+      }
+    } else if (child.nodeType === 1 && child.firstChild && (child.textContent.length > PART_LIMIT || child.getElementsByTagName('img').length > PART_IMAGES)) {
+      if (child.dataset.id) {                      // keep the link target of the box we are opening
+        const mark = document.createElement('span');
+        mark.dataset.id = child.dataset.id;
+        yield mark;
+      }
+      yield* pieces(child);
+    } else yield child;
+  }
+}
+
 function split(root) {
-  if (root.textContent.length <= PART_LIMIT) return [root];
-  // Unwrap single wrapper elements so there are real blocks to cut between.
-  let source = root;
-  while (source.children.length === 1 && source.firstElementChild.children.length) source = source.firstElementChild;
+  if (root.textContent.length <= PART_LIMIT && root.getElementsByTagName('img').length <= PART_IMAGES) return [root];
   const parts = [document.createElement('div')];
-  let size = 0;
-  for (const node of [...source.childNodes]) {
-    const len = node.textContent.length;
-    if (size && size + len > PART_LIMIT) { parts.push(document.createElement('div')); size = 0; }
+  let size = 0, images = 0;
+  for (const node of pieces(root)) {
+    const length = node.textContent.length;
+    const pictures = node.nodeName === 'IMG' ? 1 : node.getElementsByTagName?.('img').length || 0;
+    if ((size || images) && (size + length > PART_LIMIT || images + pictures > PART_IMAGES)) {
+      parts.push(document.createElement('div'));
+      size = images = 0;
+    }
     parts.at(-1).append(node);
-    size += len;
+    size += length;
+    images += pictures;
   }
   return parts;
 }
@@ -65,14 +95,13 @@ async function addChapters(book, root, path, title) {
   }
 }
 
-async function readEpub(book, buffer, progress) {
-  const zip = await window.JSZip.loadAsync(buffer).catch(() => { throw new Error('This EPUB file is damaged. Download it again.'); });
+async function readEpub(book, file, progress) {
+  const zip = await openZip(file);
   const xml = async name => {
-    const entry = zip.file(name);
-    if (!entry) throw new Error('This EPUB is damaged: a part is missing.');
-    return new DOMParser().parseFromString(await entry.async('string'), 'application/xml');
+    if (!zip.has(name)) throw new Error('This EPUB is damaged: a part is missing.');
+    return new DOMParser().parseFromString(await zip.text(name), 'application/xml');
   };
-  if (zip.file('META-INF/encryption.xml') && zip.file('META-INF/rights.xml')) throw new Error('This book is copy-protected (DRM).');
+  if (zip.has('META-INF/encryption.xml') && zip.has('META-INF/rights.xml')) throw new Error('This book is copy-protected (DRM).');
 
   const container = await xml('META-INF/container.xml');
   const opfPath = container.getElementsByTagNameNS('*', 'rootfile')[0]?.getAttribute('full-path');
@@ -96,8 +125,8 @@ async function readEpub(book, buffer, progress) {
     const [file, anchor] = href.split('#');
     list.push({ path: resolve(from, file), anchor, title: title.trim() });
   };
-  if (nav && zip.file(nav.path)) {
-    const doc = new DOMParser().parseFromString(await zip.file(nav.path).async('string'), 'text/html');
+  if (nav && zip.has(nav.path)) {
+    const doc = new DOMParser().parseFromString(await zip.text(nav.path), 'text/html');
     const toc = [...doc.querySelectorAll('nav')].find(n => n.getAttribute('epub:type') === 'toc') || doc.querySelector('nav');
     toc?.querySelectorAll('a[href]').forEach(a => addEntry(nav.path, a.getAttribute('href'), a.textContent));
   }
@@ -109,9 +138,8 @@ async function readEpub(book, buffer, progress) {
   }
 
   for (const [n, item] of spine.entries()) {
-    const entry = zip.file(item.path);
-    if (!entry) continue;
-    const doc = new DOMParser().parseFromString(await entry.async('string'), 'text/html');
+    if (!zip.has(item.path)) continue;
+    const doc = new DOMParser().parseFromString(await zip.text(item.path), 'text/html');
     const root = document.createElement('div');
     clean(doc.body, root, item.path);
     await addChapters(book, root, item.path, list.find(t => t.path === item.path)?.title);
@@ -119,9 +147,9 @@ async function readEpub(book, buffer, progress) {
   }
 
   for (const item of items.values()) {
-    if (!item.type?.startsWith('image/') || !zip.file(item.path)) continue;
-    const bytes = await zip.file(item.path).async('arraybuffer');
-    await db.put('images', new Blob([bytes], { type: item.type }), `${book.id}/${item.path}`);
+    if (!item.type?.startsWith('image/') || !zip.has(item.path)) continue;
+    const picture = await zip.blob(item.path);
+    await db.put('images', new Blob([picture], { type: item.type }), `${book.id}/${item.path}`);
   }
 
   const coverId = tags(opf, 'meta').find(m => m.getAttribute('name') === 'cover')?.getAttribute('content');
@@ -132,8 +160,8 @@ async function readEpub(book, buffer, progress) {
     .filter(t => t.ch !== undefined && t.title);
 }
 
-async function readPlain(book, buffer, isHtml) {
-  const text = new TextDecoder().decode(buffer);
+async function readPlain(book, file, isHtml) {
+  const text = await file.text();
   const root = document.createElement('div');
   if (isHtml) {
     clean(new DOMParser().parseFromString(text, 'text/html').body, root, 'book');
@@ -152,20 +180,26 @@ export async function importFile(file, progress) {
   const ext = file.name.split('.').pop().toLowerCase();
   if (!['epub', 'txt', 'html', 'htm', 'pdf'].includes(ext)) throw new Error('Only EPUB, PDF, TXT and HTML files work.');
   if (!file.size) throw new Error('The file is empty.');
-  const buffer = await file.arrayBuffer();
-  const hash = await crypto.subtle.digest('SHA-256', buffer);
+  // A large file is recognised by its size and both ends, so it never has to be read into memory whole.
+  const sample = file.size <= WHOLE_HASH ? file
+    : new Blob([String(file.size), file.slice(0, 1 << 20), file.slice(file.size - (1 << 20))]);
+  const hash = await crypto.subtle.digest('SHA-256', await sample.arrayBuffer());
   const id = [...new Uint8Array(hash)].slice(0, 16).map(b => b.toString(16).padStart(2, '0')).join('');
-  if (await db.get('books', id)) return { duplicate: true, id };
+  const known = await db.get('books', id);
+  if (known) {
+    if (file.path && known.path !== file.path) await db.put('books', { ...known, path: file.path });
+    return { duplicate: true, id };
+  }
 
   const book = {
     id, title: file.name.replace(/\.[^.]+$/, ''), author: 'Unknown author', format: ext.toUpperCase(),
     size: file.size, added: Date.now(), lastRead: 0, percent: 0, finished: false, pos: { ch: 0, off: 0 },
-    color: COLORS[parseInt(id[0], 16) % COLORS.length], lengths: [], files: {}, anchors: {}, toc: [],
+    color: COLORS[parseInt(id[0], 16) % COLORS.length], lengths: [], files: {}, anchors: {}, toc: [], path: file.path,
   };
   try {
-    if (ext === 'epub') await readEpub(book, buffer, progress);
+    if (ext === 'epub') await readEpub(book, file, progress);
     else if (ext === 'pdf') await readPdf(book, file);
-    else await readPlain(book, buffer, ext !== 'txt');
+    else await readPlain(book, file, ext !== 'txt');
     if (!book.lengths.length && !book.pages) throw new Error('No readable text was found.');
     await db.put('books', book);       // written last, so a failed import never shows up
   } catch (error) {

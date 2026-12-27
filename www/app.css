@@ -4,6 +4,18 @@
 @font-face{font-family:Merriweather;font-weight:700;font-display:swap;src:url(vendor/fonts/merriweather-latin-700-normal.woff2)}
 @font-face{font-family:Inter;font-weight:400;font-display:swap;src:url(vendor/fonts/inter-latin-400-normal.woff2)}
 @font-face{font-family:Inter;font-weight:700;font-display:swap;src:url(vendor/fonts/inter-latin-700-normal.woff2)}
+@font-face{font-family:'Mukta Malar';font-weight:400;font-display:swap;src:url(vendor/fonts/mukta-malar-tamil-400-normal.woff2);unicode-range:U+0, U+D, U+20, U+A0, U+B82-B83, U+B85-B8A, U+B8E-B90, U+B92-B95, U+B99-B9A, U+B9C, U+B9E-B9F, U+BA3-BA4, U+BA8-BAA, U+BAE-BB9, U+BBE-BC2, U+BC6-BC8, U+BCA-BCD, U+BD0, U+BD7, U+BE6-BFA, U+200C-200D, U+20B9, U+25CC}
+@font-face{font-family:'Mukta Malar';font-weight:400;font-display:swap;src:url(vendor/fonts/mukta-malar-latin-400-normal.woff2);unicode-range:U+0, U+D, U+20-7E, U+A0-FF, U+131, U+152-153, U+2C6, U+2DA, U+2DC, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2039-203A, U+2044, U+20AC, U+2122, U+2212, U+2215}
+@font-face{font-family:'Mukta Malar';font-weight:700;font-display:swap;src:url(vendor/fonts/mukta-malar-tamil-700-normal.woff2);unicode-range:U+0, U+D, U+20, U+A0, U+B82-B83, U+B85-B8A, U+B8E-B90, U+B92-B95, U+B99-B9A, U+B9C, U+B9E-B9F, U+BA3-BA4, U+BA8-BAA, U+BAE-BB9, U+BBE-BC2, U+BC6-BC8, U+BCA-BCD, U+BD0, U+BD7, U+BE6-BFA, U+200C-200D, U+20B9, U+25CC}
+@font-face{font-family:'Mukta Malar';font-weight:700;font-display:swap;src:url(vendor/fonts/mukta-malar-latin-700-normal.woff2);unicode-range:U+0, U+D, U+20-7E, U+A0-FF, U+131, U+152-153, U+2C6, U+2DA, U+2DC, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2039-203A, U+2044, U+20AC, U+2122, U+2212, U+2215}
+@font-face{font-family:'Noto Sans Tamil';font-weight:400;font-display:swap;src:url(vendor/fonts/noto-sans-tamil-tamil-400-normal.woff2);unicode-range:U+0, U+D, U+20, U+A0, U+964-965, U+B82-B83, U+B85-B8A, U+B8E-B90, U+B92-B95, U+B99-B9A, U+B9C, U+B9E-B9F, U+BA3-BA4, U+BA8-BAA, U+BAE-BB9, U+BBE-BC2, U+BC6-BC8, U+BCA-BCD, U+BD0, U+BD7, U+BE6-BFA, U+200B-200D, U+20B9, U+25CC}
+@font-face{font-family:'Noto Sans Tamil';font-weight:400;font-display:swap;src:url(vendor/fonts/noto-sans-tamil-latin-400-normal.woff2);unicode-range:U+0, U+D, U+20-7E, U+A0-A3, U+A5, U+A7-AB, U+AD-B0, U+B2-B4, U+B6-B8, U+BA-BB, U+BF-FF, U+131, U+152-153, U+2C6, U+2DA, U+2DC, U+300-301, U+303-304, U+308, U+200B, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2039-203A, U+20AC, U+2122, U+2212}
+@font-face{font-family:'Noto Sans Tamil';font-weight:700;font-display:swap;src:url(vendor/fonts/noto-sans-tamil-tamil-700-normal.woff2);unicode-range:U+0, U+D, U+20, U+A0, U+964-965, U+B82-B83, U+B85-B8A, U+B8E-B90, U+B92-B95, U+B99-B9A, U+B9C, U+B9E-B9F, U+BA3-BA4, U+BA8-BAA, U+BAE-BB9, U+BBE-BC2, U+BC6-BC8, U+BCA-BCD, U+BD0, U+BD7, U+BE6-BFA, U+200B-200D, U+20B9, U+25CC}
+@font-face{font-family:'Noto Sans Tamil';font-weight:700;font-display:swap;src:url(vendor/fonts/noto-sans-tamil-latin-700-normal.woff2);unicode-range:U+0, U+D, U+20-7E, U+A0-A3, U+A5, U+A7-AB, U+AD-B0, U+B2-B4, U+B6-B8, U+BA-BB, U+BF-FF, U+131, U+152-153, U+2C6, U+2DA, U+2DC, U+300-301, U+303-304, U+308, U+200B, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2039-203A, U+20AC, U+2122, U+2212}
+@font-face{font-family:'Hind Madurai';font-weight:400;font-display:swap;src:url(vendor/fonts/hind-madurai-tamil-400-normal.woff2);unicode-range:U+20, U+B82-B83, U+B85-B8A, U+B8E-B90, U+B92-B95, U+B99-B9A, U+B9C, U+B9E-B9F, U+BA3-BA4, U+BA8-BAA, U+BAE-BB9, U+BBE-BC2, U+BC6-BC8, U+BCA-BCD, U+BD0, U+BD7, U+BE6-BFA, U+200C-200D, U+20B9, U+25CC}
+@font-face{font-family:'Hind Madurai';font-weight:400;font-display:swap;src:url(vendor/fonts/hind-madurai-latin-400-normal.woff2);unicode-range:U+20-7E, U+A1-FF, U+131, U+152-153, U+2C6, U+2DA, U+2DC, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2039-203A, U+2044, U+20AC, U+2122, U+2212, U+2215}
+@font-face{font-family:'Hind Madurai';font-weight:700;font-display:swap;src:url(vendor/fonts/hind-madurai-tamil-700-normal.woff2);unicode-range:U+20, U+B82-B83, U+B85-B8A, U+B8E-B90, U+B92-B95, U+B99-B9A, U+B9C, U+B9E-B9F, U+BA3-BA4, U+BA8-BAA, U+BAE-BB9, U+BBE-BC2, U+BC6-BC8, U+BCA-BCD, U+BD0, U+BD7, U+BE6-BFA, U+200C-200D, U+20B9, U+25CC}
+@font-face{font-family:'Hind Madurai';font-weight:700;font-display:swap;src:url(vendor/fonts/hind-madurai-latin-700-normal.woff2);unicode-range:U+20-7E, U+A1-FF, U+131, U+152-153, U+2C6, U+2DA, U+2DC, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2039-203A, U+2044, U+20AC, U+2122, U+2212, U+2215}
 :root,[data-theme=rose]{--bg:#faf5f8;--paper:#f7f0f4;--card:#fff;--ink:#2a1630;--soft:#6b5570;--line:#ebdde6;--accent:#7a2e8e;--on:#fff}
 [data-theme=white]{--bg:#fafafa;--paper:#fff;--card:#fff;--ink:#222;--soft:#666;--line:#e6e6e6;--accent:#7a2e8e;--on:#fff}
 [data-theme=sepia]{--bg:#f1e7d2;--paper:#ebdfc8;--card:#f7efdd;--ink:#3b2f22;--soft:#6d5c48;--line:#d8c8a8;--accent:#7a2e8e;--on:#fff}
@@ -71,8 +83,7 @@ input[type=range]{accent-color:var(--accent);height:36px;width:100%}
 .chrome .top,.chrome .bottom{display:block}
 .top{top:0;padding:calc(8px + env(safe-area-inset-top)) 12px 8px}.chrome .top{display:flex;align-items:center;gap:8px}.top h1{flex:1;font-size:16px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bottom{bottom:0;padding:12px 16px env(safe-area-inset-bottom);border-radius:20px 20px 0 0}.bottom nav{display:flex;color:var(--accent)}
-.backjump{position:absolute;bottom:52px;left:50%;transform:translateX(-50%);min-height:44px;padding:0 18px;border-radius:22px;background:var(--accent);color:var(--on);white-space:nowrap;z-index:1}
-.chrome .backjump{bottom:210px;z-index:3}
+.backjump{display:flex;align-items:center;gap:6px;margin:6px auto 0;min-height:36px;padding:0 14px;border-radius:18px;border:1px solid var(--line);color:var(--accent);font-size:13px;font-weight:600}.backjump .icon{width:18px;height:18px}
 .selbar{position:absolute;left:10px;right:10px;bottom:60px;display:flex;background:#2a1630;color:#fff;border-radius:14px;z-index:4}.selbar button{flex:1;min-height:52px}
 .skeleton i{display:block;height:14px;border-radius:7px;background:var(--line);margin-bottom:18px;animation:pulse 1s ease-in-out .6s infinite alternate both}@keyframes pulse{from{opacity:0}to{opacity:1}}
 .zoom{background:#000;color:#fff;z-index:10}.zoom .ib{position:fixed;top:12px;left:12px;background:#0008;z-index:1}.zoombox{min-height:100%;overflow:auto;display:flex;align-items:safe center}.zoombox img{width:100%;margin:auto}
@@ -81,7 +92,6 @@ input[type=range]{accent-color:var(--accent);height:36px;width:100%}
 .ib{display:inline-flex;align-items:center;justify-content:center}.fab .icon{width:28px;height:28px}
 .view{background:var(--paper)}.ghost{pointer-events:none}
 .clean .status{display:none}.clean .view{bottom:calc(14px + env(safe-area-inset-bottom))}
-.chapbar{display:flex;gap:2px;height:6px;margin-top:8px}
 .tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.tile{text-align:left;align-self:start}.tile .title{font-size:13px;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cover.tilecover{display:block;width:100%;height:auto;aspect-ratio:2/3}
 .coverbtn{align-self:center}
@@ -100,3 +110,45 @@ input[type=range]{accent-color:var(--accent);height:36px;width:100%}
 .pickbar{position:sticky;bottom:0;display:flex;gap:10px;padding:12px 20px calc(12px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line)}
 .check{width:22px;flex:none;text-align:center;color:var(--accent)}
 .body.center{align-items:center;text-align:center}.body.center>*{max-width:100%}.body.center .row{text-align:left}
+/* page turning: neighbouring columns slide in across the whole width */
+.reader:not(.scrolling) .view{overflow-clip-margin:var(--margin)}
+.view{box-shadow:0 0 0 var(--margin) var(--paper)}
+.flow{will-change:transform}
+.status{z-index:2;background:var(--paper)}
+/* reading settings */
+.sheet.prefs{padding-top:8px;gap:10px;max-height:62vh}
+.prefs .tabs{position:sticky;top:-8px;background:var(--card);z-index:1}.prefs .tabs button{display:flex;align-items:center;justify-content:center;gap:6px;font-weight:600;color:var(--soft)}.prefs .tabs .active{color:var(--accent)}
+.pane{display:flex;flex-direction:column;gap:10px;min-height:250px}
+.line{display:flex;align-items:center;gap:10px;min-height:48px}.line>.label{width:92px;flex:none;font-size:13px;font-weight:600}
+.line .icon{flex:none}.line input[type=range]{flex:1;min-width:0}
+.prefs .swatches{justify-content:space-between}
+.seg{display:flex;flex:1;border:1px solid var(--line);border-radius:14px;overflow:hidden}.seg button{flex:1;min-height:46px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:13px}.seg button.active{background:var(--accent);color:var(--on);font-weight:700}
+.stepper{display:flex;flex:1;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:14px}.stepper button{width:64px;min-height:46px;font-size:20px;touch-action:manipulation;user-select:none}.stepper output{font-weight:700}
+.fonts{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;touch-action:pan-x}.fonts>*{flex:none;min-width:84px;min-height:58px;border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:4px 10px;font-size:11px;cursor:pointer}.fonts b{font-size:19px;font-weight:400}.fonts .active{border-color:var(--accent);color:var(--accent);background:var(--bg)}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.grid3 .chip{padding:0 4px;font-size:13px}
+.switch{justify-content:space-between;width:100%;text-align:left;font-size:14px}.switch span{display:flex;align-items:center;gap:10px}.switch i{width:46px;height:26px;border-radius:13px;background:var(--line);position:relative;flex:none}.switch i::after{content:'';position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:10px;background:#fff;box-shadow:0 1px 3px #0005}.switch[aria-checked=true] i{background:var(--accent)}.switch[aria-checked=true] i::after{left:23px}
+/* scanned page */
+.scanned{user-select:text;white-space:pre-wrap;font:18px/1.7 Lora,'Noto Sans Tamil',serif;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.fonts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));overflow:visible;padding:0}.fonts>*{min-width:0;min-height:56px;padding:4px 2px;text-align:center;line-height:1.2}
+.backjump{background:var(--bg)}
+.fonts span{font-size:14px}
+/* PDF page with selectable text */
+.pdfpage{position:relative;margin:auto;flex:none;transform-origin:center;background:#fff}.pdfpage canvas{width:100%;height:100%}
+.paint{position:absolute;inset:0;pointer-events:none}.paint i{position:absolute;opacity:.5;mix-blend-mode:multiply}
+.textLayer{position:absolute;inset:0;overflow:clip;line-height:1;text-align:initial;text-size-adjust:none;forced-color-adjust:none;transform-origin:0 0}
+.textLayer span,.textLayer br{color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0 0}
+.textLayer span.markedContent{top:0;height:0}.textLayer ::selection{background:#7a2e8e55}
+.pdf .selbar{bottom:130px}
+.fonts{grid-template-columns:repeat(3,minmax(0,1fr))}.fonts>*{min-height:48px}
+/* closer to the designs */
+.sheet::before{content:'';flex:none;width:34px;height:4px;border-radius:2px;background:var(--line);margin:-10px auto 0}
+.cover.blank{position:relative;display:block;overflow:hidden}.cover.blank b{position:absolute;left:8px;right:6px;bottom:8px;font:400 12px/1.25 Lora,Georgia,serif;color:#fff;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.cover.huge.blank b{font-size:20px;left:16px;bottom:16px}.cover.big.blank b{font-size:10px;left:6px;bottom:6px}
+.selbar button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11px;min-width:0;padding:6px 0}
+.row .icon{flex:none}
+.toc{padding:6px 12px;border-radius:12px}.toc.active{background:var(--line)}.toc small{flex:none}
+.card.note{display:flex;gap:4px;border-left:4px solid var(--mark)}.card.note>.row{flex:1;min-width:0}.card.note small{margin-top:4px}.note .quote{display:block;max-height:none}.tools{display:flex;flex-direction:column}
+.ta.sm2{font-size:16px;text-align:right}
+.words{padding:0 4px 0 14px}.word{padding:8px 0;border-bottom:1px solid var(--line)}.word:last-child{border:0}
+.flash{min-height:300px;width:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center}
+.avatar{width:48px;height:48px;border-radius:24px;background:var(--accent);color:var(--on);display:flex;align-items:center;justify-content:center;flex:none}

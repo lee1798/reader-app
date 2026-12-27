@@ -1,6 +1,10 @@
 // PDF books: one page at a time, drawn on a canvas, with pinch zoom from 1x to 5x.
+// A see-through text layer over the page lets you select words to translate, copy or highlight.
 import * as db from './db.js';
-import { $, esc, on, screen, back, toast, settings, native, icon } from './util.js';
+import { $, el, esc, on, screen, sheet, back, toast, settings, native, icon, uid, today } from './util.js';
+import { translate } from './translate.js';
+
+const COLORS = ['#f9b4cc', '#e2c3f0', '#ffd9a8', '#cbe8d6', '#c2d9f5'];
 
 let library;
 async function pdfjs() {
@@ -43,13 +47,19 @@ export async function readPdf(book, file) {
 
 export async function openPdf(book, onExit) {
   let doc, number = (book.pos.page || 0) + 1, zoom = 1, task, closed = false;
+  const notes = await db.notesOf(book.id);
+  let marks = notes.filter(n => n.type === 'bookmark'), highlights = notes.filter(n => n.type === 'highlight' && n.rects);
+  let drawing = 0, picked = null;
+  const listeners = new AbortController();
   const root = screen(`
-    <div class="pdfhead"><button class="ib" data-act="exit" aria-label="Back">${icon('back')}</button><h1>${esc(book.title)}</h1></div>
-    <div class="pdfbox"><canvas aria-label="PDF page"></canvas></div>
+    <div class="pdfhead"><button class="ib" data-act="exit" aria-label="Back">${icon('back')}</button><h1 class="grow title">${esc(book.title)}</h1><button class="ib" data-act="find" aria-label="Search">${icon('search')}</button><button class="ib" data-act="marks" aria-label="Bookmarks">${icon('contents')}</button><button class="ib" data-act="mark" aria-label="Bookmark">${icon('bookmark')}</button></div>
+    <div class="pdfbox"><div class="pdfpage"><canvas aria-label="PDF page"></canvas><div class="paint"></div><div class="textLayer"></div></div></div>
+    <div class="selbar" hidden><button data-act="sel-translate">Translate</button><button data-act="sel-copy">Copy</button><button data-act="sel-highlight">Highlight</button></div>
     <div class="pdffoot"><input type="range" min="1" value="1" aria-label="Go to page">
       <div class="between"><button class="ib" data-act="prev" aria-label="Previous page">«</button><b class="counter">Opening…</b><button class="link" data-act="fit">Fit</button><button class="ib" data-act="next" aria-label="Next page">»</button></div></div>`,
     () => {
       closed = true;
+      listeners.abort();
       task?.cancel();
       doc?.destroy();
       native('setVolumeKeys', false);
@@ -58,10 +68,18 @@ export async function openPdf(book, onExit) {
       onExit();
     });
   root.classList.add('pdf');
-  const box = $('.pdfbox', root), canvas = $('canvas', root), range = $('input', root);
+  const box = $('.pdfbox', root), sheetPage = $('.pdfpage', root), canvas = $('canvas', root), range = $('input', root);
+  const layer = $('.textLayer', root), paint = $('.paint', root);
+
+  // Highlights are kept as fractions of the page, so they stay in place at any zoom.
+  function paintHighlights() {
+    paint.innerHTML = highlights.filter(h => h.page === number).flatMap(h => h.rects.map(([x, y, w, height]) =>
+      `<i style="left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${height * 100}%;background:${esc(h.color)}"></i>`)).join('');
+  }
 
   async function draw() {
     task?.cancel();
+    const mine = ++drawing;
     const page = await doc.getPage(number);
     if (closed) return;
     const fit = box.clientWidth / page.getViewport({ scale: 1 }).width;
@@ -72,12 +90,23 @@ export async function openPdf(book, onExit) {
     const next = Object.assign(document.createElement('canvas'), { width: viewport.width, height: viewport.height });
     task = page.render({ canvasContext: next.getContext('2d'), viewport });
     try { await task.promise; } catch (error) { if (error.name === 'RenderingCancelledException') return; throw error; }
+    if (closed || mine !== drawing) return;
+    window.getSelection().removeAllRanges();
+    layer.replaceChildren();
+    paint.replaceChildren();
+    sheetPage.style.cssText = `width:${css.width}px;height:${css.height}px`;
     canvas.width = next.width;
     canvas.height = next.height;
-    canvas.style.cssText = `width:${css.width}px;height:${css.height}px`;
     canvas.getContext('2d').drawImage(next, 0, 0);
     $('.counter', root).textContent = `${number}/${doc.numPages}`;
     range.value = number;
+    $('[data-act=mark]', root).classList.toggle('active', marks.some(m => m.page === number));
+    paintHighlights();
+    const lib = await pdfjs(), content = await page.getTextContent();
+    if (closed || mine !== drawing) return;
+    layer.style.setProperty('--scale-factor', css.scale);
+    await new lib.TextLayer({ textContentSource: content, container: layer, viewport: css }).render().catch(() => {});
+    if (mine === drawing) layer.style.width = layer.style.height = '100%';
   }
 
   function go(target) {
@@ -92,7 +121,97 @@ export async function openPdf(book, onExit) {
     draw();
   }
 
-  on(root, { exit: back, prev: () => go(number - 1), next: () => go(number + 1), fit: () => { zoom = 1; draw(); } });
+  const pageText = async n => (await (await doc.getPage(n)).getTextContent()).items.map(i => i.str + (i.hasEOL ? ' ' : '')).join('');
+
+  async function mark() {
+    const old = marks.find(m => m.page === number);
+    if (old) {
+      await db.del('notes', old.id);
+      marks = marks.filter(m => m !== old);
+    } else {
+      const note = { id: uid(), bookId: book.id, type: 'bookmark', page: number, date: today() };
+      await db.put('notes', note);
+      marks.push(note);
+    }
+    $('[data-act=mark]', root).classList.toggle('active', !old);
+  }
+  function list() {
+    const byPage = (a, b) => a.page - b.page;
+    sheet(`<h2>Bookmarks</h2>${marks.sort(byPage).map(m => `<button class="row" data-act="open" data-p="${m.page}">Page ${m.page}<small>${m.date}</small></button>`).join('') || '<p class="sm">No bookmarks yet.</p>'}
+      <h2>Highlights</h2>${highlights.sort(byPage).map(h => `<div class="card"><button class="row text" data-act="open" data-p="${h.page}"><span style="background:${esc(h.color)};color:#2a1630">${esc(h.text)}</span><small>Page ${h.page}</small></button><button class="link red" data-act="remove" data-id="${h.id}">Delete</button></div>`).join('') || '<p class="sm">Select words on a page to highlight them.</p>'}`, {
+      async open(b) { await back(); go(Number(b.dataset.p)); },
+      async remove(b) {
+        await db.del('notes', b.dataset.id);
+        highlights = highlights.filter(h => h.id !== b.dataset.id);
+        paintHighlights();
+        list();
+      },
+    });
+  }
+  function find() {
+    if (!doc) return;
+    let round = 0;
+    const node = sheet(`<h2>Search this PDF</h2><form><input class="field" type="search" aria-label="Word, phrase or page number" placeholder="Word, phrase or page number"></form><p class="sm" aria-live="polite"></p><div class="results"></div>`, {
+      async hit(b) { round++; await back(); go(Number(b.dataset.p)); },
+    });
+    const info = $('p', node), results = $('.results', node);
+    $('form', node).onsubmit = async e => {
+      e.preventDefault();
+      const query = $('input', node).value.trim().toLowerCase(), mine = ++round;
+      if (!query) return;
+      results.innerHTML = /^\d+$/.test(query) && query > 0 && query <= doc.numPages ? `<button class="row" data-act="hit" data-p="${query}">Go to page ${query}</button>` : '';
+      let found = 0;
+      for (let n = 1; n <= doc.numPages && found < 100; n++) {
+        const text = await pageText(n);
+        if (mine !== round || !node.isConnected || closed) return;
+        const at = text.toLowerCase().indexOf(query);
+        if (at >= 0) {
+          found++;
+          results.insertAdjacentHTML('beforeend', `<button class="row text" data-act="hit" data-p="${n}"><small>Page ${n}</small>…${esc(text.slice(Math.max(0, at - 40), at + query.length + 60))}…</button>`);
+        }
+        info.textContent = `Searched ${n} of ${doc.numPages} pages. ${found} found.`;
+      }
+    };
+  }
+  function selected() {
+    const s = window.getSelection();
+    if (s.isCollapsed || !layer.contains(s.anchorNode) || !layer.contains(s.focusNode)) return null;
+    const text = s.toString().replace(/\s+/g, ' ').trim(), page = sheetPage.getBoundingClientRect();
+    const rects = [...s.getRangeAt(0).getClientRects()].filter(r => r.width > 1 && r.height > 1 && r.width < page.width * .98 && r.height < page.height * .2)
+      .map(r => [(r.left - page.left) / page.width, (r.top - page.top) / page.height, r.width / page.width, r.height / page.height]);
+    return text ? { text, rects, page: number } : null;
+  }
+  document.addEventListener('selectionchange', () => {
+    const found = selected();
+    if (found) picked = found;
+    $('.selbar', root).hidden = !found;
+  }, { signal: listeners.signal });
+
+  function highlight(at) {
+    let color = COLORS[0];
+    const node = sheet(`<h2>Highlight</h2><p class="quote">${esc(at.text)}</p>
+      <div class="swatches">${COLORS.map((c, i) => `<button data-act="color" data-c="${c}" style="background:${c}" class="${i ? '' : 'active'}" aria-label="Colour ${i + 1}"></button>`).join('')}</div>
+      <button class="btn pri" data-act="save">Save</button>`, {
+      color(button) {
+        color = button.dataset.c;
+        node.querySelectorAll('.swatches button').forEach(b => b.classList.toggle('active', b === button));
+      },
+      async save() {
+        const note = { id: uid(), bookId: book.id, type: 'highlight', page: at.page, text: at.text, rects: at.rects, color, date: today() };
+        await db.put('notes', note);
+        highlights.push(note);
+        window.getSelection().removeAllRanges();
+        paintHighlights();
+        back();
+      },
+    });
+  }
+
+  on(root, {
+    'sel-translate': () => { const at = picked; translate(at.text, book, () => highlight(at)); },
+    'sel-copy': () => navigator.clipboard.writeText(picked.text).then(() => toast('Copied.'), () => toast('Could not copy.')),
+    'sel-highlight': () => highlight(picked),
+    exit: back, prev: () => go(number - 1), next: () => go(number + 1), fit: () => { zoom = 1; draw(); }, mark, marks: list, find });
   range.onchange = () => go(Number(range.value));
 
   // One finger swipes between pages (or moves around when zoomed); two fingers zoom.
@@ -106,17 +225,18 @@ export async function openPdf(book, onExit) {
     if (!pinch || e.touches.length !== 2) return;
     e.preventDefault();
     pinch.to = Math.max(1, Math.min(5, pinch.zoom * spread(e.touches) / pinch.from));
-    canvas.style.transform = `scale(${pinch.to / pinch.zoom})`;
+    sheetPage.style.transform = `scale(${pinch.to / pinch.zoom})`;
   }, { passive: false });
   box.addEventListener('touchend', e => {
     if (pinch) {
       if (e.touches.length) return;
       zoom = pinch.to || zoom;
       pinch = null;
+      sheetPage.style.transform = '';
       toast(`${zoom.toFixed(1)}x`);
       return draw();
     }
-    if (!start || zoom > 1) return;
+    if (!start || zoom > 1 || !window.getSelection().isCollapsed) return;
     const dx = e.changedTouches[0].clientX - start.x, dy = e.changedTouches[0].clientY - start.y;
     start = null;
     if (Math.abs(dx) > box.clientWidth * .15 && Math.abs(dx) > Math.abs(dy)) go(number + (dx < 0 ? 1 : -1));

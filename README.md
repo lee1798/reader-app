@@ -20,10 +20,10 @@ multi-select and shelves; book details; page turning by swipe or tap; page numbe
 contents; in-book search and go to page; bookmarks, highlights, notes, quote export;
 footnotes, links, image view; five themes, three fonts, size, spacing, margins, brightness;
 word translation and flashcards; page turn animations; pinch to resize; volume-button turning;
-orientation lock; your own fonts; first-time tips; holiday snow; pet the cat; phone scan, file manager, folder-linked shelves; continuous scrolling; home screen widget; app language (English, Tamil, Sinhala; main labels).
+orientation lock; your own fonts; first-time tips; holiday snow; pet the cat; phone scan, file manager, folder-linked shelves; continuous scrolling; PDF search, bookmarks, highlights and translation; share and save quotes; real brightness; home screen widget; app language (English, Tamil, Sinhala; main labels); printed page scan; Mukta Malar, Noto Sans Tamil and Hind Madurai fonts.
 
 ## Not built yet
-Sign-in and sync, camera page scan. PDF search and bookmarks.
+Sign-in and sync.
 
 ## Code map
 `www/js/books.js` import, `reader.js` reading screen, `app.js` library and account,
