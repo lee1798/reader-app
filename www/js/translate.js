@@ -1,17 +1,20 @@
 // Select text to see its Tamil meaning (Gemini API, with your own key).
 import * as db from './db.js';
-import { $, esc, sheet, toast, settings, uid, today } from './util.js';
+import { $, esc, sheet, toast, settings, uid, today, friendly } from './util.js';
 
 export async function gemini(parts, config) {
   const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(settings.model)}:generateContent`, {
     method: 'POST',
+    signal: AbortSignal.timeout(30000),
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': settings.key },
     body: JSON.stringify({
       contents: [{ parts }], generationConfig: config,
     }),
+  }).catch(error => {
+    throw friendly(error.name === 'TimeoutError' ? 'The translator took too long. Try again.' : 'Could not reach the translator. Check your internet.');
   });
-  if (!response.ok) throw new Error(response.status === 429 ? 'Daily limit reached. Try again later.' : `Translation failed (${response.status}). Check your key and model name.`);
-  const data = await response.json();
+  if (!response.ok) throw friendly(response.status === 429 ? 'Daily limit reached. Try again later.' : `Translation failed (${response.status}). Check your key and model name.`);
+  const data = await response.json().catch(() => { throw friendly('The translator sent an unclear answer. Try again.'); });
   return data.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
 }
 
@@ -33,10 +36,11 @@ export function translate(text, book, onHighlight) {
   if (!settings.key) { answer.textContent = 'To translate, add your Gemini API key in Account.'; return; }
   answer.textContent = 'Translating…';
   ask(text).then(found => {
+    if (!found?.ta) throw friendly('The translator sent an unclear answer. Try again.');
     result = found;
     answer.innerHTML = `<p class="ta">${esc(found.ta)}</p><p class="sm">${esc(found.type)}</p><p>${esc(found.meaning)}</p>`;
     $('[data-act=keep]', node).disabled = false;
   }).catch(error => {
-    answer.textContent = navigator.onLine ? error.message : 'You are offline.';
+    answer.textContent = !navigator.onLine ? 'You are offline.' : error.friendly ? error.message : 'The translator sent an unclear answer. Try again.';
   });
 }

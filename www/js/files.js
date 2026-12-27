@@ -73,7 +73,8 @@ export async function scan(onPick) {
   on(node, { close: back });
   const places = roots(), queue = places.filter(p => p.name === 'Internal' || p.name === 'SD card').map(p => p.path);
   const books = [], fonts = [];
-  while (queue.length && !stopped) {
+  let folders = 0;
+  while (queue.length && !stopped && folders++ < 20000) {      // a limit, in case folders loop back
     const folder = queue.shift();
     $('.where', node).textContent = folder;
     for (const f of list(folder)) {
@@ -120,13 +121,16 @@ export async function syncShelf(shelf, importOne) {
   let added = 0;
   for (const f of list(shelf.folder)) {
     if (f.dir || !BOOKS.includes(ext(f.name)) || shelf.seen[f.path] === f.size) continue;
+    let full = false;
     try {
       const { id } = await importOne(await readFile(f));
       if (!shelf.books.includes(id)) { shelf.books.push(id); added++; }
     } catch (error) {
+      full = error.name === 'QuotaExceededError';        // try again when there is space
       console.warn(f.name, error.message);
     }
-    shelf.seen[f.path] = f.size;
+    if (!full) shelf.seen[f.path] = f.size;
+    if (!await db.get('shelves', shelf.id)) break;       // the shelf was deleted meanwhile
     await db.put('shelves', shelf);
   }
   return added;

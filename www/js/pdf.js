@@ -1,7 +1,7 @@
 // PDF books: one page at a time, drawn on a canvas, with pinch zoom from 1x to 5x.
 // A see-through text layer over the page lets you select words to translate, copy or highlight.
 import * as db from './db.js';
-import { $, el, esc, on, screen, sheet, back, toast, settings, native, icon, uid, today } from './util.js';
+import { $, el, esc, on, screen, sheet, back, toast, settings, native, icon, uid, today, report, friendly } from './util.js';
 import { translate } from './translate.js';
 
 const COLORS = ['#f9b4cc', '#e2c3f0', '#ffd9a8', '#cbe8d6', '#c2d9f5'];
@@ -59,6 +59,7 @@ export async function openPdf(book, onExit) {
       <div class="between"><button class="ib" data-act="prev" aria-label="Previous page">«</button><b class="counter">Opening…</b><button class="link" data-act="fit">Fit</button><button class="ib" data-act="next" aria-label="Next page">»</button></div></div>`,
     () => {
       closed = true;
+      localStorage.removeItem('liboo-open');
       listeners.abort();
       task?.cancel();
       doc?.destroy();
@@ -77,7 +78,10 @@ export async function openPdf(book, onExit) {
       `<i style="left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${height * 100}%;background:${esc(h.color)}"></i>`)).join('');
   }
 
-  async function draw() {
+  const draw = () => paintPage().catch(error => {
+    if (!closed && error.name !== 'RenderingCancelledException') report(friendly('This page could not be shown.'));
+  });
+  async function paintPage() {
     task?.cancel();
     const mine = ++drawing;
     const page = await doc.getPage(number);
@@ -116,7 +120,7 @@ export async function openPdf(book, onExit) {
     book.pos = { page: number - 1 };
     book.percent = Math.round(number / doc.numPages * 100);
     if (number === doc.numPages) book.finished = true;
-    db.put('books', book);
+    db.put('books', book).catch(report);
     native('updateWidget', book.title, book.percent);
     draw();
   }
@@ -162,7 +166,7 @@ export async function openPdf(book, onExit) {
       results.innerHTML = /^\d+$/.test(query) && query > 0 && query <= doc.numPages ? `<button class="row" data-act="hit" data-p="${query}">Go to page ${query}</button>` : '';
       let found = 0;
       for (let n = 1; n <= doc.numPages && found < 100; n++) {
-        const text = await pageText(n);
+        const text = await pageText(n).catch(() => '');
         if (mine !== round || !node.isConnected || closed) return;
         const at = text.toLowerCase().indexOf(query);
         if (at >= 0) {
@@ -208,9 +212,9 @@ export async function openPdf(book, onExit) {
   }
 
   on(root, {
-    'sel-translate': () => { const at = picked; translate(at.text, book, () => highlight(at)); },
-    'sel-copy': () => navigator.clipboard.writeText(picked.text).then(() => toast('Copied.'), () => toast('Could not copy.')),
-    'sel-highlight': () => highlight(picked),
+    'sel-translate': () => { const at = picked; if (!at) return; translate(at.text, book, () => highlight(at)); },
+    'sel-copy': () => picked && navigator.clipboard.writeText(picked.text).then(() => toast('Copied.'), () => toast('Could not copy.')),
+    'sel-highlight': () => picked && highlight(picked),
     exit: back, prev: () => go(number - 1), next: () => go(number + 1), fit: () => { zoom = 1; draw(); }, mark, marks: list, find });
   range.onchange = () => go(Number(range.value));
 
@@ -227,6 +231,7 @@ export async function openPdf(book, onExit) {
     pinch.to = Math.max(1, Math.min(5, pinch.zoom * spread(e.touches) / pinch.from));
     sheetPage.style.transform = `scale(${pinch.to / pinch.zoom})`;
   }, { passive: false });
+  box.addEventListener('touchcancel', () => { pinch = start = null; sheetPage.style.transform = ''; });
   box.addEventListener('touchend', e => {
     if (pinch) {
       if (e.touches.length) return;
@@ -248,11 +253,14 @@ export async function openPdf(book, onExit) {
   book.lastRead = Date.now();
   try {
     const blob = await db.get('images', `${book.id}/file`);
+    if (!blob) throw friendly('This PDF is missing. Delete it and import it again.');
     doc = await load(await blob.arrayBuffer());
     if (closed) return doc.destroy();
     range.max = doc.numPages;
     go(number);
+    localStorage.setItem('liboo-open', book.id);
   } catch (error) {
+    if (closed) return;
     $('.counter', root).textContent = '';
     toast(error.message);
   }

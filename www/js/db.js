@@ -14,15 +14,26 @@ export function open() {
       db.createObjectStore('shelves', { keyPath: 'id' });
       db.createObjectStore('fonts', { keyPath: 'name' });
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onclose = db.onversionchange = () => { db.close(); handle = null; };   // open it again next time
+      resolve(db);
+    };
+    req.onerror = () => { handle = null; reject(req.error); };
   });
 }
 
 async function run(store, mode, work) {
-  const db = await open();
+  let db = await open(), tx;
+  try {
+    tx = db.transaction(store, mode);
+  } catch (error) {                         // Android can close the storage while the app sleeps
+    if (error.name !== 'InvalidStateError') throw error;
+    handle = null;
+    db = await open();
+    tx = db.transaction(store, mode);
+  }
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(store, mode);
     const req = work(tx.objectStore(store));
     tx.oncomplete = () => resolve(req?.result);
     tx.onerror = tx.onabort = () => reject(tx.error);
@@ -33,6 +44,20 @@ export const get = (store, key) => run(store, 'readonly', s => s.get(key));
 export const all = store => run(store, 'readonly', s => s.getAll());
 export const put = (store, value, key) => run(store, 'readwrite', s => s.put(value, key));
 export const del = (store, key) => run(store, 'readwrite', s => s.delete(key));
+// Many records in one go, which is much quicker than one at a time.
+export const putMany = (store, entries) => run(store, 'readwrite', s => { for (const [key, value] of entries) s.put(value, key); });
+
+// Removes what an interrupted import left behind: pages and files that belong to no book.
+export async function sweep() {
+  const books = new Set(await run('books', 'readonly', s => s.getAllKeys()));
+  for (const store of ['chapters', 'images']) {
+    const keys = await run(store, 'readonly', s => s.getAllKeys());
+    for (const id of new Set(keys.map(k => String(k).split('/')[0]))) {
+      if (!books.has(id)) await del(store, IDBKeyRange.bound(id + '/', id + '/\uffff'));
+    }
+  }
+}
+
 export const notesOf = bookId => run('notes', 'readonly', s => s.index('book').getAll(bookId));
 
 // Every chapter and image key starts with the book id.

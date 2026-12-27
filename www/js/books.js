@@ -2,6 +2,8 @@
 import * as db from './db.js';
 import { readPdf } from './pdf.js';
 import { openZip } from './zip.js';
+import { restored } from './backup.js';
+import { friendly } from './util.js';
 
 const PART_LIMIT = 40000;   // characters; bigger chapters are split so pages stay fast
 const PART_IMAGES = 12;     // and no more pictures than this are held at once
@@ -10,7 +12,27 @@ const KEEP = new Set('p h1 h2 h3 h4 h5 h6 div section blockquote ul ol li em i s
 const DROP = new Set('script style iframe object embed form input button video audio link meta title head noscript template'.split(' '));
 const COLORS = ['#7a2e8e', '#e8588a', '#a05ab5', '#5e2a6e'];
 
-const resolve = (base, href) => decodeURIComponent(new URL(href, 'http://z/' + base).pathname.slice(1));
+const resolve = (base, href) => {
+  const path = new URL(href || '', 'http://z/' + base).pathname.slice(1);
+  try { return decodeURIComponent(path); } catch { return path; }      // a stray % in a file name
+};
+
+// Covers are shown small, so keep them small: large ones can use up the phone's memory.
+async function thumbnail(blob) {
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const scale = Math.min(1, 600 / Math.max(bitmap.width, bitmap.height));
+    if (scale === 1 && blob.size < 300000) return blob;
+    const canvas = Object.assign(document.createElement('canvas'), { width: Math.round(bitmap.width * scale), height: Math.round(bitmap.height * scale) });
+    const paper = canvas.getContext('2d');
+    paper.fillStyle = '#fff';
+    paper.fillRect(0, 0, canvas.width, canvas.height);
+    paper.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return await new Promise(done => canvas.toBlob(small => done(small || blob), 'image/jpeg', .85));
+  } catch {
+    return blob;
+  }
+}
 
 // Book files are untrusted: build a brand new tree that only has safe tags and attributes.
 function clean(node, out, path) {
@@ -84,15 +106,34 @@ function split(root) {
 }
 
 async function addChapters(book, root, path, title) {
+  const saved = [];
   for (const part of split(root)) {
     const length = part.textContent.length;
     if (!length && !part.querySelector('img')) continue;
     const index = book.lengths.length;
     book.files[path] ??= index;
     part.querySelectorAll('[data-id]').forEach(el => { book.anchors[path + '#' + el.dataset.id] = index; });
-    await db.put('chapters', { html: part.innerHTML, text: part.textContent, title }, `${book.id}/${index}`);
+    saved.push([`${book.id}/${index}`, { html: part.innerHTML, text: part.textContent, title }]);
+    book.pictures.push(part.querySelectorAll('img').length);
     book.lengths.push(length);
   }
+  await db.putMany('chapters', saved);
+}
+
+const TYPES = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml' };
+
+// Pictures stay inside the EPUB and are taken out only when a page needs them.
+// (Books imported by an earlier version have them saved one by one.)
+export function pictureReader(bookId) {
+  let zip;
+  return async path => {
+    const saved = await db.get('images', `${bookId}/${path}`);
+    if (saved) return saved;
+    zip ||= db.get('images', `${bookId}/file`).then(file => file && openZip(file));
+    const book = await zip.catch(() => null);
+    if (!book?.has(path)) return null;
+    return new Blob([await book.blob(path)], { type: TYPES[path.split('.').pop().toLowerCase()] || '' });
+  };
 }
 
 async function readEpub(book, file, progress) {
@@ -146,22 +187,23 @@ async function readEpub(book, file, progress) {
     progress?.(n + 1, spine.length);
   }
 
-  for (const item of items.values()) {
-    if (!item.type?.startsWith('image/') || !zip.has(item.path)) continue;
-    const picture = await zip.blob(item.path);
-    await db.put('images', new Blob([picture], { type: item.type }), `${book.id}/${item.path}`);
-  }
-
   const coverId = tags(opf, 'meta').find(m => m.getAttribute('name') === 'cover')?.getAttribute('content');
   const cover = [...items.values()].find(i => i.props.includes('cover-image')) || items.get(coverId);
-  if (cover) book.cover = cover.path;
+  progress?.();                                   // text is ready; now keep a copy of the file
+  if (cover && zip.has(cover.path)) {
+    await db.put('images', await thumbnail(new Blob([await zip.blob(cover.path)], { type: cover.type })), `${book.id}/${cover.path}`);
+    book.cover = cover.path;
+  }
+  if (book.pictures.some(Boolean)) await db.put('images', file, `${book.id}/file`);
 
   book.toc = list.map(t => ({ title: t.title, anchor: t.anchor, ch: book.anchors[t.path + '#' + t.anchor] ?? book.files[t.path] }))
     .filter(t => t.ch !== undefined && t.title);
 }
 
 async function readPlain(book, file, isHtml) {
-  const text = await file.text();
+  const [a, b] = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+  const wide = a === 0xff && b === 0xfe ? 'utf-16le' : a === 0xfe && b === 0xff ? 'utf-16be' : '';
+  const text = wide ? new TextDecoder(wide).decode(await file.arrayBuffer()) : await file.text();
   const root = document.createElement('div');
   if (isHtml) {
     clean(new DOMParser().parseFromString(text, 'text/html').body, root, 'book');
@@ -176,7 +218,15 @@ async function readPlain(book, file, isHtml) {
   await addChapters(book, root, 'book');
 }
 
-export async function importFile(file, progress) {
+// One import at a time: two at once could undo each other.
+let queue = Promise.resolve();
+export function importFile(file, progress) {
+  const result = queue.then(() => importOne(file, progress));
+  queue = result.catch(() => {});
+  return result;
+}
+
+async function importOne(file, progress) {
   const ext = file.name.split('.').pop().toLowerCase();
   if (!['epub', 'txt', 'html', 'htm', 'pdf'].includes(ext)) throw new Error('Only EPUB, PDF, TXT and HTML files work.');
   if (!file.size) throw new Error('The file is empty.');
@@ -194,13 +244,14 @@ export async function importFile(file, progress) {
   const book = {
     id, title: file.name.replace(/\.[^.]+$/, ''), author: 'Unknown author', format: ext.toUpperCase(),
     size: file.size, added: Date.now(), lastRead: 0, percent: 0, finished: false, pos: { ch: 0, off: 0 },
-    color: COLORS[parseInt(id[0], 16) % COLORS.length], lengths: [], files: {}, anchors: {}, toc: [], path: file.path,
+    color: COLORS[parseInt(id[0], 16) % COLORS.length], lengths: [], pictures: [], files: {}, anchors: {}, toc: [], path: file.path,
   };
   try {
     if (ext === 'epub') await readEpub(book, file, progress);
     else if (ext === 'pdf') await readPdf(book, file);
     else await readPlain(book, file, ext !== 'txt');
     if (!book.lengths.length && !book.pages) throw new Error('No readable text was found.');
+    restored(book);                    // reading place from a backup, if there is one
     await db.put('books', book);       // written last, so a failed import never shows up
   } catch (error) {
     await db.deleteBook(id);

@@ -10,22 +10,52 @@ export function el(html) {
   return t.content.firstElementChild;
 }
 
+// Errors never leave the app stuck or silent: the reader sees a short message,
+// and the details are kept on the phone so they can be copied from Account.
+export const friendly = message => Object.assign(new Error(message), { friendly: true });
+let lastReport = 0;
+export function report(error) {
+  console.error(error);
+  try {
+    const list = JSON.parse(localStorage.getItem('liboo-errors') || '[]');
+    list.unshift(`${new Date().toISOString()} ${error?.message || error}\n${error?.stack || ''}`.slice(0, 700));
+    localStorage.setItem('liboo-errors', JSON.stringify(list.slice(0, 20)));
+  } catch {}
+  if (Date.now() - lastReport < 3000) return;
+  lastReport = Date.now();
+  toast(error?.friendly ? error.message : error?.name === 'QuotaExceededError' ? 'The phone is out of storage space.' : 'Something went wrong. Please try again.');
+}
+addEventListener('error', e => e.error && report(e.error));
+addEventListener('unhandledrejection', e => { if (e.reason?.name !== 'AbortError') report(e.reason); });
+
 // Every element with data-act="name" calls actions.name(element).
+// A button that is still working ignores further taps, so a double tap cannot do a thing twice.
+const working = new WeakSet();
 export function on(root, actions) {
-  root.addEventListener('click', e => {
+  root.addEventListener('click', async e => {
     const target = e.target.closest('[data-act]');
-    if (target && root.contains(target)) actions[target.dataset.act]?.(target);
+    if (!target || !root.contains(target) || working.has(target)) return;
+    try {
+      const result = actions[target.dataset.act]?.(target);
+      if (result?.then) { working.add(target); await result; }
+    } catch (error) {
+      report(error);
+    } finally {
+      working.delete(target);
+    }
   });
 }
 
 // One history entry per open screen, so the Android back button closes screens one by one.
 const layers = [];
 export function pushLayer(close) { layers.push(close); history.pushState(layers.length, ''); }
-export const back = () => new Promise(done => {
+let leaving;                       // asking twice before the screen has closed still closes only one
+export const back = () => leaving ||= new Promise(done => {
   if (!layers.length) return done();
   addEventListener('popstate', () => done(), { once: true });
+  setTimeout(done, 700);
   history.back();
-});
+}).then(() => { leaving = null; });
 addEventListener('popstate', () => layers.pop()?.());
 
 export function screen(html, onClose) {
@@ -61,7 +91,7 @@ const defaults = { theme: 'rose', font: 'serif', size: 18, lang: 'en', autobrigh
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem('liboo-settings') || '{}'); } catch {}
 export const settings = { ...defaults, ...saved };
-export const saveSettings = () => localStorage.setItem('liboo-settings', JSON.stringify(settings));
+export const saveSettings = () => { try { localStorage.setItem('liboo-settings', JSON.stringify(settings)); } catch {} };
 
 // The Android part of the app. In a browser this does nothing.
 export const native = (method, ...values) => window.LibooNative?.[method]?.(...values);

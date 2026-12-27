@@ -1,13 +1,14 @@
 // Library, shelves, book details, cards and account.
 import * as db from './db.js';
 import { importFile } from './books.js';
-import { openReader, readingSettings } from './reader.js';
+import { openReader, readingSettings, saveFile } from './reader.js';
+import { backupText, restoreBackup } from './backup.js';
 import { openPdf } from './pdf.js';
 import { browse, scan, syncShelf, readFile, hasStorage } from './files.js';
 import './i18n.js';
 import { scanPage } from './scan.js';
 import { snow, greeting, greeted, cat } from './extras.js';
-import { $, el, esc, on, screen, sheet, back, toast, settings, saveSettings, uid, today, icon, zoom } from './util.js';
+import { $, el, esc, on, screen, sheet, back, toast, settings, saveSettings, uid, today, icon, zoom, report } from './util.js';
 
 const app = $('#app');
 // Sharing needs the original file, so it is offered for books added by browsing or scanning the phone.
@@ -89,23 +90,38 @@ function accountPage() {
     <p class="sm">The key is saved only on this phone. Text you translate and pages you scan are sent to Google.</p>
     <button class="btn" data-act="look">Reading settings</button>
     <b>App language</b><div class="chips">${[['en', 'English'], ['ta', 'தமிழ்'], ['si', 'සිංහල']].map(([v, l]) => `<button class="chip ${settings.lang === v ? 'active' : ''}" data-act="lang" data-v="${v}">${l}</button>`).join('')}</div>
+    <b>Your data</b><p class="sm">Save a copy of your reading places, bookmarks, highlights and words. Keep it safe: deleting the app deletes them.</p>
+    <button class="btn pri" data-act="backup">Save a backup</button>
+    <label class="btn">Restore a backup<input type="file" id="restore" accept=".txt,.json,text/plain" hidden></label>
+    ${localStorage.getItem('liboo-errors') ? '<button class="btn" data-act="errors">Copy the error report</button>' : ''}
     <button class="btn" data-act="cat">Pet the cat</button>
     <button class="btn" data-act="snow">Holiday snow: ${settings.snow === 'off' ? 'Off' : 'On'}</button>`;
 }
 
+let drawing = 0;
 async function render() {
+  const mine = ++drawing;
   const html = await ({ library: libraryPage, cards: cardsPage, account: accountPage })[state.tab]();
+  if (mine !== drawing) return;            // a newer drawing is on its way
   app.dataset.theme = settings.theme;
   document.body.dataset.theme = settings.theme;
   app.innerHTML = `<main>${html}</main><nav class="tabbar">${[['library', 'Library'], ['cards', 'Cards'], ['scan', 'Scan'], ['account', 'Account']]
     .map(([id, label]) => `<button class="${state.tab === id ? 'active' : ''}" data-act="${id === 'scan' ? 'scanpage' : 'tab'}" data-t="${id}">${icon(id)}<span>${label}</span></button>`).join('')}</nav>`;
 }
 
+let opening = false;                       // one book at a time, however often it is tapped
 async function read(id) {
-  const done = () => setTimeout(render, 50);
-  const book = await db.get('books', id);
-  if (book?.format === 'PDF') return openPdf(book, done);
-  openReader(id, done);
+  if (opening || $('.reader, .pdf')) return;
+  opening = true;
+  const done = () => { opening = false; setTimeout(render, 50); };
+  try {
+    const book = await db.get('books', id);
+    if (!book) { toast('That book is no longer in your library.'); return render(); }
+    if (book.format === 'PDF') await openPdf(book, done);
+    else await openReader(id, done);
+  } finally {
+    opening = false;
+  }
 }
 
 function addSheet() {
@@ -128,11 +144,12 @@ async function importAll(items, load = async f => f) {
     const label = `Importing ${i + 1} of ${items.length}: ${item.name}`;
     $('p', busy).textContent = label;
     try {
-      const done = await importFile(await load(item), (n, total) => { $('p', busy).textContent = `${label} (${Math.round(n / total * 100)}%)`; });
+      const done = await importFile(await load(item), (n, total) => { $('p', busy).textContent = total ? `${label} (${Math.round(n / total * 95)}%)` : `${label} (saving…)`; });
       results.push([item.name, done.duplicate ? 'Already in your library' : 'Added']);
     } catch (error) {
       console.error(error);
-      results.push([item.name, error.name === 'QuotaExceededError' ? 'Not enough storage on this phone' : error.message || 'This file is damaged']);
+      const unclear = ['TypeError', 'RangeError', 'SyntaxError'].includes(error.name) || !error.message;
+      results.push([item.name, error.name === 'QuotaExceededError' ? 'Not enough storage on this phone' : unclear ? 'This file could not be read. It may be damaged.' : error.message]);
     }
   }
   busy.remove();
@@ -178,6 +195,7 @@ async function shelfPicker(ids) {
 
 async function details(id) {
   const b = await db.get('books', id);
+  if (!b) return render();
   const node = screen(`<div class="head"><button class="ib" data-act="close" aria-label="Back">${icon('back')}</button><h1>Book details</h1></div><div class="body center">
     <button class="coverbtn" data-act="fullcover" aria-label="View full cover">${await cover(b, 'huge')}</button>
     <label>Title<input class="field" data-f="title" value="${esc(b.title)}"></label><label>Author<input class="field" data-f="author" value="${esc(b.author)}"></label>
@@ -199,6 +217,7 @@ async function details(id) {
 
 async function shelfScreen(id) {
   const shelf = await db.get('shelves', id);
+  if (!shelf) return render();
   const node = screen('');
   const draw = async () => {
     const books = (await db.all('books')).filter(b => shelf.books.includes(b.id));
@@ -233,6 +252,7 @@ on(app, {
   toshelf() { if (state.selected.size) shelfPicker([...state.selected]); },
   async menu(b) {
     const book = await db.get('books', b.dataset.id);
+    if (!book) return render();
     const row = (act, pic, label, extra = '') => `<button class="row ${extra}" data-act="${act}">${icon(pic)}<span>${label}</span></button>`;
     sheet(`<div class="row">${await cover(book)}<span class="grow"><span class="title big">${esc(book.title)}</span><small>${esc(book.author)} · ${book.percent}%</small></span></div>
       ${row('info', 'info', 'Book details')}${row('shelve', 'shelf', 'Add to shelf')}${row('finish', 'check', book.finished ? 'Mark as not finished' : 'Mark as finished')}${canShare(book) ? row('send', 'share', 'Share book file') : ''}${row('remove', 'trash', 'Delete', 'red')}`, {
@@ -288,12 +308,27 @@ on(app, {
   async dropword(b) { await db.del('notes', b.dataset.id); render(); },
   look: () => readingSettings(render),
   cat,
+  async backup() { saveFile(`Liboo backup ${today()}`, await backupText()); },
+  async errors() {
+    const text = JSON.parse(localStorage.getItem('liboo-errors') || '[]').join('\n\n');
+    try { await navigator.clipboard.writeText(text); toast('Copied. Paste it into the chat.'); }
+    catch { saveFile('Liboo error report', text); }
+  },
   lang(b) { settings.lang = b.dataset.v; saveSettings(); location.reload(); },
   greeted() { greeted(); render(); },
   snow() { settings.snow = settings.snow === 'off' ? 'on' : 'off'; saveSettings(); snow(); render(); },
 });
 
-app.addEventListener('change', e => {
+app.addEventListener('change', async e => {
+  if (e.target.id === 'restore' && e.target.files[0]) {
+    try {
+      const found = await restoreBackup(e.target.files[0]);
+      toast(`Restored ${found.notes} notes. Books not added yet get their place when you import them.`);
+    } catch (error) {
+      report(error);
+    }
+    return render();
+  }
   const key = e.target.dataset.setting;
   if (key) { settings[key] = e.target.value.trim(); saveSettings(); }
 });
@@ -308,4 +343,11 @@ async function openLast() {
 window.libooOpen = openLast;
 if (window.LibooNative?.takeWidgetOpen?.()) openLast();
 
-render().catch(error => { app.textContent = 'Liboo could not open its storage: ' + error.message; });
+navigator.storage?.persist?.().catch(() => {});        // ask the phone not to clear the books when space is low
+db.sweep().catch(console.error).then(render).then(() => {
+  // If Android restarted the app while a book was open, go back to it. The note is cleared
+  // first, so a book that cannot open is not tried again and again.
+  const wasOpen = localStorage.getItem('liboo-open');
+  localStorage.removeItem('liboo-open');
+  if (wasOpen) return read(wasOpen);
+}).catch(error => { app.textContent = 'Liboo could not open its storage. Close the app and open it again. (' + error.message + ')'; });

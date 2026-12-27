@@ -152,3 +152,6 @@ input[type=range]{accent-color:var(--accent);height:36px;width:100%}
 .words{padding:0 4px 0 14px}.word{padding:8px 0;border-bottom:1px solid var(--line)}.word:last-child{border:0}
 .flash{min-height:300px;width:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center}
 .avatar{width:48px;height:48px;border-radius:24px;background:var(--accent);color:var(--on);display:flex;align-items:center;justify-content:center;flex:none}
+
+/* A file button that looks like the other buttons */
+label.btn{display:flex;flex-direction:row;align-items:center;justify-content:center;box-sizing:border-box}

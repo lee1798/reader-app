@@ -1,6 +1,7 @@
 // The reading screen: one chapter in memory at a time, laid out as columns, one column per page.
 import * as db from './db.js';
-import { $, el, esc, on, screen, sheet, back, toast, settings, saveSettings, uid, today, native, icon, zoom, loadFont } from './util.js';
+import { pictureReader } from './books.js';
+import { $, el, esc, on, screen, sheet, back, toast, settings, saveSettings, uid, today, native, icon, zoom, loadFont, report, friendly } from './util.js';
 import { translate } from './translate.js';
 
 const FONTS = { serif: 'Lora, Georgia, serif', classic: 'Merriweather, "Times New Roman", serif', sans: 'Inter, Roboto, sans-serif', mukta: '"Mukta Malar"', noto: '"Noto Sans Tamil"', hind: '"Hind Madurai"' };
@@ -14,6 +15,7 @@ let r = null;   // state of the open book
 export async function openReader(bookId, onExit) {
   const book = await db.get('books', bookId);
   if (!book) return toast('That book is no longer in your library.');
+  const saved = await db.notesOf(bookId);
   const root = screen(`
     <div class="view" tabindex="0" aria-label="Book page"><div class="flow"><div class="skeleton">${'<i></i>'.repeat(14)}</div></div></div>
     <div class="measure" aria-hidden="true"></div>
@@ -31,9 +33,10 @@ export async function openReader(bookId, onExit) {
     () => { close(); onExit(); });
   root.classList.add('reader');
 
-  r = {
-    book, root, view: $('.view', root), flow: $('.flow', root), ch: 0, page: 0, pages: 1, counts: [], from: null, landed: null, urls: [], token: 0, cache: new Map(), touched: 0,
-    notes: await db.notesOf(bookId),
+  // Set up without waiting for anything, so that leaving at any moment is safe.
+  const me = r = {
+    book, root, pictures: pictureReader(bookId), view: $('.view', root), flow: $('.flow', root), ch: 0, page: 0, pages: 1, est: null, from: null, landed: null, urls: [], token: 0, cache: new Map(), touched: 0,
+    notes: saved,
   };
   book.lastRead = Date.now();
   const listeners = new AbortController();
@@ -56,7 +59,15 @@ export async function openReader(bookId, onExit) {
   }, { passive: true });
   $('input[type=range]', root).addEventListener('change', e => goPage(Number(e.target.value)));
   document.addEventListener('selectionchange', showSelection, { signal: listeners.signal });
-  addEventListener('resize', () => relayout(), { signal: listeners.signal });
+  addEventListener('resize', () => {
+    clearTimeout(me.resizing);
+    me.resizing = setTimeout(() => {
+      // Nothing to do if the page is the same size, hidden, or only squeezed by the keyboard.
+      if (r !== me || !me.view.clientWidth || me.size === `${me.view.clientWidth}x${me.view.clientHeight}`) return;
+      if (/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName)) return;
+      relayout();
+    }, 200);
+  }, { signal: listeners.signal });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden || !r) return;
     flush();
@@ -68,13 +79,24 @@ export async function openReader(bookId, onExit) {
   }, { signal: listeners.signal });
 
   for (const font of await db.all('fonts')) await loadFont(font).catch(() => {});
+  if (r !== me) return;
   applyLook();
   applyDevice();
   window.libooKey = direction => { if (document.body.lastElementChild === root) turn(direction); };
-  await fontsReady();
-  await document.fonts.ready;
-  await show(book.pos.ch, { off: book.pos.off });
-  measureAll();
+  try {
+    await fontsReady();
+    await document.fonts.ready;
+    if (r !== me) return;
+    await estimate();
+    if (r !== me) return;
+    await show(Math.min(book.pos.ch, book.lengths.length - 1), { off: book.pos.off });
+  } catch (error) {
+    if (r !== me) return;
+    report(error.friendly ? error : friendly('This book could not be opened.'));
+    return back();
+  }
+  if (r !== me) return;
+  localStorage.setItem('liboo-open', bookId);        // so it comes back if Android restarts the app
   if (!localStorage.getItem('liboo-hints')) {
     localStorage.setItem('liboo-hints', '1');
     sheet(`<h2>How to read</h2><p><b>Turn pages:</b> swipe, or tap the left or right edge.</p><p><b>Tamil meaning:</b> press and hold a word, then tap Translate.</p><p><b>Menu:</b> tap the top, the bottom or the page number.</p><p><b>Text size:</b> pinch with two fingers.</p><button class="btn pri" data-act="ok">Got it</button>`, { ok: back });
@@ -82,6 +104,8 @@ export async function openReader(bookId, onExit) {
 }
 
 function close() {
+  if (!r) return;
+  localStorage.removeItem('liboo-open');
   flush();
   save();
   native('updateWidget', r.book.title, r.book.percent);
@@ -184,22 +208,31 @@ const countPages = box => scrolling() ? Math.max(1, Math.ceil((box.scrollHeight 
 // Loads one chapter and jumps to a character offset, an anchor, or the last page.
 // The chapters before and after are read ahead, so crossing a chapter does not stall.
 function chapter(ch) {
-  if (!r.cache.has(ch)) r.cache.set(ch, db.get('chapters', `${r.book.id}/${ch}`));
-  return r.cache.get(ch);
+  const me = r;
+  if (!me.cache.has(ch)) me.cache.set(ch, db.get('chapters', `${me.book.id}/${ch}`).then(data => {
+    if (data) return data;
+    me.cache.delete(ch);
+    throw friendly('Some pages of this book are missing. Delete it and import it again.');
+  }));
+  return me.cache.get(ch);
 }
 async function show(ch, at = {}) {
-  const token = ++r.token;
+  const me = r;
+  if (!me) return;
+  const token = ++me.token;
   const data = await chapter(ch);
+  if (r !== me || token !== me.token) return;
   const holder = el('<div></div>');
   holder.innerHTML = data.html;                 // already cleaned at import time
   const urls = [];
-  for (const img of holder.querySelectorAll('img')) {
-    const blob = await db.get('images', `${r.book.id}/${img.dataset.img}`);
-    if (!blob) { img.remove(); continue; }
+  const { pictures } = r;
+  await Promise.all([...holder.querySelectorAll('img')].map(async img => {
+    const blob = await pictures(img.dataset.img).catch(() => null);
+    if (!blob) return img.remove();
     urls.push(img.src = URL.createObjectURL(blob));
     await img.decode().catch(() => {});
-  }
-  if (!r || token !== r.token) return;
+  }));
+  if (r !== me || token !== me.token) return urls.forEach(URL.revokeObjectURL);
   const old = r.urls;
   setTimeout(() => old.forEach(URL.revokeObjectURL), 600);    // the turning page may still show them
   r.urls = urls;
@@ -210,13 +243,13 @@ async function show(ch, at = {}) {
   paintHighlights();
   r.step = setColumns(r.flow);
   r.pages = countPages(r.flow);
-  r.counts[ch] = r.pages;
   r.text = data.text;
   r.stale = true;
   clearTimeout(r.preparing);
   r.preparing = setTimeout(prepare, 320);
   for (const key of r.cache.keys()) if (Math.abs(key - ch) > 1) r.cache.delete(key);
-  for (const n of [ch - 1, ch + 1]) if (n >= 0 && n < r.book.lengths.length) chapter(n);
+  for (const n of [ch - 1, ch + 1]) if (n >= 0 && n < r.book.lengths.length) chapter(n).catch(() => {});
+  r.size = `${r.view.clientWidth}x${r.view.clientHeight}`;
 
   let page = 0;
   const anchor = at.anchor && r.flow.querySelector(`[data-id="${CSS.escape(at.anchor)}"]`);
@@ -271,15 +304,16 @@ async function turn(direction, from = 0) {
   }
   if (inChapter || (ch >= 0 && ch < r.book.lengths.length)) {
     flush();
-    const ghost = cover();
+    const ghost = cover(), me = r;
     r.busy = true;
     try {
       if (inChapter) setPage(next, 0, 220);
       else await show(ch, direction > 0 ? {} : { end: true });
     } finally {
-      if (r) { r.busy = false; r.view.style.transform = 'none'; }
+      me.busy = false;
+      me.view.style.transform = 'none';
     }
-    if (r) animate(ghost, direction, from);
+    if (r === me) animate(ghost, direction, from);
     return;
   }
   setPage(r.page, 160);
@@ -296,15 +330,18 @@ function textNodes(box = r.flow) {
   let start = 0;
   while (walker.nextNode()) {
     const node = walker.currentNode;
+    if (!node.length) continue;           // highlighting can leave empty pieces behind
     list.push({ node, start });
     start += node.length;
   }
   return list;
 }
 function rangeAt(nodes, off) {
+  const range = document.createRange();
+  if (!nodes.length) return range;        // a page that holds only pictures
   let i = nodes.length - 1;
   while (i > 0 && nodes[i].start > off) i--;
-  const range = document.createRange(), at = Math.min(off - nodes[i].start, nodes[i].node.length - 1);
+  const at = Math.min(off - nodes[i].start, nodes[i].node.length - 1);
   range.setStart(nodes[i].node, Math.max(0, at));
   range.setEnd(nodes[i].node, Math.max(0, at) + 1);
   return range;
@@ -332,29 +369,25 @@ function firstOffset() {
 }
 
 // ---- page numbers ----
-// Pages per character, to estimate chapters not counted yet. A very short chapter says nothing
-// about the others, so then it is worked out from the size of the screen and the text.
-const perCharacter = () => r.text.length > 3000 ? r.pages / r.text.length
-  : .5 * settings.size * settings.size * settings.line / Math.max(1, r.view.clientWidth * r.view.clientHeight);
 function numbers() {
-  const perChar = perCharacter();
-  let before = 0, total = 0, estimated = false;
-  r.book.lengths.forEach((len, i) => {
-    const pages = r.counts[i] ?? (estimated = true, Math.max(1, Math.round(len * perChar)));
+  let before = 0, total = 0;
+  r.book.lengths.forEach((length, i) => {
+    const pages = r.est?.[i] ?? 1;
     if (i < r.ch) before += pages;
     total += pages;
   });
-  return { current: before + r.page + 1, total, estimated };
+  const last = r.ch === r.book.lengths.length - 1 && r.page >= r.pages - 1;
+  return { current: last ? total : Math.min(total, before + r.page + 1), total };
 }
 const totalChars = () => r.book.lengths.reduce((a, b) => a + b, 0) || 1;
 const charsBefore = () => r.book.lengths.slice(0, r.ch).reduce((a, b) => a + b, 0);
 
 function status() {
-  const { current, total, estimated } = numbers();
+  const { current, total } = numbers();
   const last = r.ch === r.book.lengths.length - 1 && r.page === r.pages - 1;
   r.book.percent = last ? 100 : Math.floor((charsBefore() + r.off) / totalChars() * 100);
   const name = [...r.book.toc].reverse().find(t => t.ch <= r.ch)?.title || r.book.title;
-  r.root.querySelectorAll('.counter').forEach(n => { n.textContent = `${current}/${estimated ? '~' : ''}${total}`; });
+  r.root.querySelectorAll('.counter').forEach(n => { n.textContent = `${current}/${total}`; });
   r.root.querySelectorAll('.chapname').forEach(n => { n.textContent = name; });
   $('.percent', r.root).textContent = r.book.percent + '%';
   const range = $('input[type=range]', r.root);
@@ -368,38 +401,50 @@ function status() {
 function save() {
   if (!r || r.off === undefined) return;
   r.book.pos = { ch: r.ch, off: r.off };
-  db.put('books', r.book);
+  db.put('books', r.book).catch(report);
 }
 
-// Counts the real pages of every chapter in the background. It waits while you are touching the screen,
-// and remembers the result so a big book is only counted once for each look.
-const layoutKey = () => JSON.stringify([r.view.clientWidth, r.view.clientHeight, settings.size, settings.line, settings.margin, settings.font, settings.align, settings.hyphen, scrolling()]);
-async function measureAll() {
-  const token = r.layout = uid(), box = $('.measure', r.root), book = r.book;
+// The page total is worked out once, before the first page appears, and then stays the same.
+// A small book is counted exactly. For a big one, three sample chapters show how much text fits
+// on a page, so there is nothing running in the background while you read.
+const EXACT_PARTS = 6;
+const layoutKey = () => JSON.stringify([2, r.view.clientWidth, r.view.clientHeight, settings.size, settings.line, settings.margin, settings.font, settings.align, settings.hyphen, scrolling()]);
+async function estimate() {
+  const token = r.layout = uid(), box = $('.measure', r.root), { book } = r;
   const key = layoutKey(), store = `liboo-pages-${book.id}`;
   try {
     const saved = JSON.parse(localStorage.getItem(store));
-    if (saved?.key === key) saved.counts.forEach((n, i) => { if (n) r.counts[i] ??= n; });
+    if (saved?.key === key && saved.est.length === book.lengths.length) { r.est = saved.est; return; }
   } catch {}
-  status();
-  const keep = () => { try { localStorage.setItem(store, JSON.stringify({ key, counts: r.counts })); } catch {} };
-  let fresh = 0;
-  for (let i = 0; i < book.lengths.length; i++) {
-    if (r.counts[i]) continue;
-    do {
-      await new Promise(done => setTimeout(done, 60));
-      if (!r || r.layout !== token) return;
-    } while (Date.now() - r.touched < 2000 || document.hidden);
+  const stale = () => !r || r.layout !== token;
+  const measure = async (i, pictures) => {
     const data = await db.get('chapters', `${book.id}/${i}`);
-    if (!r || r.layout !== token) return;
-    box.innerHTML = data.html.replace(/<img[^>]*>/g, '<p class="imgspace"></p>');
+    if (stale()) return 0;
+    box.innerHTML = data.html.replace(/<img[^>]*>/g, pictures ? '<p class="imgspace"></p>' : '');
     setColumns(box);
-    r.counts[i] = countPages(box);
+    const pages = countPages(box);
     box.replaceChildren();
-    if (++fresh % 8 === 0) { keep(); status(); }
+    return pages;
+  };
+  const est = [];
+  if (book.lengths.length <= EXACT_PARTS) {
+    for (let i = 0; i < book.lengths.length; i++) est[i] = await measure(i, true);
+  } else {
+    const long = book.lengths.map((n, i) => i).filter(i => book.lengths[i] > 3000);
+    let pages = 0, characters = 0;
+    for (const i of new Set([.2, .5, .8].map(at => long[Math.floor(long.length * at)]))) {
+      if (i === undefined) continue;
+      pages += await measure(i, false);
+      if (stale()) return;
+      characters += book.lengths[i];
+    }
+    const perChar = characters ? pages / characters
+      : .5 * settings.size * settings.size * settings.line / Math.max(1, r.view.clientWidth * r.view.clientHeight);
+    book.lengths.forEach((n, i) => { est[i] = Math.max(1, Math.round(n * perChar + (book.pictures?.[i] || 0) * .8)); });
   }
-  keep();
-  status();
+  if (stale()) return;
+  r.est = est;
+  try { localStorage.setItem(store, JSON.stringify({ key, est })); } catch {}
 }
 
 async function relayout() {
@@ -411,20 +456,22 @@ async function relayout() {
   if (!r) return;
   forget();                                   // page numbers change with the layout
   r.view.scrollTop = 0;
-  r.counts = [];
+  await estimate();
+  if (!r) return;
   await show(r.ch, { off });
-  if (r) measureAll();
 }
 
 async function goPage(target) {
-  let left = target;
-  const perChar = perCharacter();
+  const me = r;
+  if (!me) return;
+  let left = Math.max(1, Math.floor(target) || 1);
   for (let i = 0; i < r.book.lengths.length; i++) {
-    const pages = r.counts[i] ?? Math.max(1, Math.round(r.book.lengths[i] * perChar));
+    const pages = r.est?.[i] ?? 1;
     if (left <= pages || i === r.book.lengths.length - 1) {
       remember();
       await show(i);
-      setPage(left - 1);
+      if (r !== me) return;
+      setPage(Math.min(left, r.pages) - 1);
       return landed();
     }
     left -= pages;
@@ -433,6 +480,7 @@ async function goPage(target) {
 
 // After a jump (slider, contents, search) the menu offers the place you came from, until you read on.
 function remember() {
+  if (!r) return;
   flush();
   r.from ||= { ch: r.ch, off: r.off, page: numbers().current };      // several jumps in a row keep the first place
   r.landed = null;
@@ -452,7 +500,7 @@ function forget() {
   r.from = r.landed = null;
   $('.backjump', r.root).hidden = true;
 }
-async function jump(ch, at) { remember(); await show(ch, at); landed(); }
+async function jump(ch, at) { if (!r) return; remember(); await show(ch, at); landed(); }
 
 // ---- touch: tap edges to turn, tap the middle for the menu, drag to swipe ----
 function gestures(view) {
@@ -533,11 +581,12 @@ function tap(e) {
 }
 
 async function follow(link) {
-  const { file, anchor } = link.dataset;
+  const { file, anchor } = link.dataset, me = r;
   const ch = r.book.anchors[`${file}#${anchor}`] ?? r.book.files[file];
   if (ch === undefined) return;
   if (anchor && link.textContent.trim().length <= 4) {            // short link text such as [1] is a footnote
     const data = await db.get('chapters', `${r.book.id}/${ch}`);
+    if (r !== me || !data) return;
     const holder = el(`<div>${data.html.replace(/<img[^>]*>/g, '')}</div>`);
     let note = holder.querySelector(`[data-id="${CSS.escape(anchor)}"]`);
     if (note && !note.textContent.replace(/[\d\[\]\s.*]/g, '')) note = note.parentElement;
@@ -589,10 +638,12 @@ function highlight(start, end, writing = false) {
     },
     async save() {
       note.note = $('textarea', node).value.trim();
+      const me = r;
       await db.put('notes', note);
-      r.notes.push(note);
       window.getSelection().removeAllRanges();
-      back();
+      await back();
+      if (r !== me) return;
+      r.notes.push(note);
       show(r.ch, { off: r.off });
     },
   });
@@ -626,17 +677,20 @@ function remembered(add) {
 function search() {
   const node = panel('Search', `<form><input class="field" type="search" placeholder="Word, phrase or page number" aria-label="Search in book"></form><div class="history"></div><div class="results"></div>`);
   const results = $('.results', node);
-  let hits = [];
+  let hits = [], round = 0;
+  const me = r;
   $('form', node).onsubmit = async e => {
     e.preventDefault();
     const query = $('input', node).value.trim();
-    if (!query) return;
+    if (!query || r !== me) return;
+    const mine = ++round;
     remembered(query);
     drawHistory();
     hits = [];
     results.textContent = 'Searching…';
     for (let ch = 0; ch < r.book.lengths.length && hits.length < 100; ch++) {
-      const { text } = await db.get('chapters', `${r.book.id}/${ch}`);
+      const text = (await db.get('chapters', `${me.book.id}/${ch}`))?.text || '';
+      if (r !== me || mine !== round || !node.isConnected) return;
       const low = text.toLowerCase(), q = query.toLowerCase();
       for (let at = low.indexOf(q); at >= 0 && hits.length < 100; at = low.indexOf(q, at + q.length)) {
         hits.push({ ch, off: at, html: `${esc(text.slice(Math.max(0, at - 40), at))}<b>${esc(text.slice(at, at + q.length))}</b>${esc(text.slice(at + q.length, at + q.length + 60))}` });
@@ -675,12 +729,20 @@ function notes(tab = 'bookmark') {
     $('.list', node).innerHTML = (tab === 'highlight' && items.length ? '<div class="chips"><button class="btn pri" data-act="export">Share all quotes</button><button class="btn" data-act="file">Save as a text file</button></div>' : '')
       + (items.map(card).join('') || '<p class="sm">Nothing saved yet.</p>');
   };
-  const find = b => r.notes.find(n => n.id === b.dataset.id);
+  const find = b => r?.notes.find(n => n.id === b.dataset.id);
   const quotes = () => r.notes.filter(n => n.type === 'highlight').map(n => `“${n.text}”${n.note ? `\nNote: ${n.note}` : ''}`).join('\n\n') + `\n\n— ${r.book.title}`;
   on(node, {
     tab(b) { tab = b.dataset.t; draw(); },
-    async go(b) { const n = find(b); await back(); jump(n.ch, { off: n.start }); },
-    async remove(b) { const n = find(b); await db.del('notes', n.id); r.notes.splice(r.notes.indexOf(n), 1); draw(); show(r.ch, { off: r.off }); },
+    async go(b) { const n = find(b); if (!n) return; await back(); jump(n.ch, { off: n.start }); },
+    async remove(b) {
+      const n = find(b), me = r;
+      if (!n) return;
+      await db.del('notes', n.id);
+      if (r !== me) return;
+      r.notes = r.notes.filter(x => x !== n);
+      draw();
+      show(r.ch, { off: r.off });
+    },
     rename(b) {
       const n = find(b);
       const s = sheet(`<h2>Rename bookmark</h2><input class="field" aria-label="Name" value="${esc(n.name || '')}"><button class="btn pri" data-act="save">Save</button>`, {
@@ -693,7 +755,7 @@ function notes(tab = 'bookmark') {
   draw();
 }
 
-function saveFile(name, text) {
+export function saveFile(name, text) {
   const file = `${name.replace(/[^\p{L}\p{M}\p{N} _-]/gu, '').slice(0, 60) || 'quotes'}.txt`;
   if (window.LibooNative?.saveText) return toast(window.LibooNative.saveText(file, text) ? `Saved to Downloads: ${file}` : 'The file could not be saved.');
   const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([text], { type: 'text/plain' })), download: file });
@@ -701,6 +763,8 @@ function saveFile(name, text) {
 }
 
 async function share(text) {
+  // Android cannot hand very long text to another app.
+  if (text.length > 100000) return toast('That is too much to share at once. Use “Save as a text file”.');
   if (window.LibooNative?.share) return window.LibooNative.share(text);    // Android's own share menu
   try {
     if (navigator.share) await navigator.share({ text });
@@ -810,28 +874,30 @@ const actions = {
   contents, search, notes: () => notes(),
   settings: () => readingSettings(() => { applyDevice(); relayout(); }),
   async bookmark() {
+    const me = r;
+    if (!me || me.off === undefined) return;          // still opening
     const existing = r.notes.find(n => n.type === 'bookmark' && n.ch === r.ch && pageOfOffset(n.start) === r.page);
     if (existing) {
       await db.del('notes', existing.id);
-      r.notes.splice(r.notes.indexOf(existing), 1);
+      me.notes = me.notes.filter(n => n !== existing);
     } else {
       const note = { id: uid(), bookId: r.book.id, type: 'bookmark', ch: r.ch, start: r.off, text: r.text.slice(r.off, r.off + 120).trim() || 'Picture', date: today() };
       await db.put('notes', note);
-      r.notes.push(note);
+      me.notes.push(note);
     }
-    status();
+    if (r === me) status();
   },
-  prevch: () => r.ch > 0 && jump(r.ch - 1),
-  nextch: () => r.ch < r.book.lengths.length - 1 && jump(r.ch + 1),
+  prevch: () => r?.ch > 0 && jump(r.ch - 1),
+  nextch: () => r && r.ch < r.book.lengths.length - 1 && jump(r.ch + 1),
   async jumpback() {
-    const place = r.from;
+    const place = r?.from;
     if (!place) return;
     forget();
     await show(place.ch, { off: place.off });
   },
-  'sel-copy': () => navigator.clipboard.writeText(r.selected.text).then(() => toast('Copied.'), () => toast('Could not copy.')),
-  'sel-share': () => share(r.selected.text),
-  'sel-highlight': () => highlight(r.selected.start, r.selected.end),
-  'sel-note': () => highlight(r.selected.start, r.selected.end, true),
-  'sel-translate': () => { const s = r.selected; translate(s.text, r.book, () => highlight(s.start, s.end)); },
+  'sel-copy': () => r?.selected && navigator.clipboard.writeText(r.selected.text).then(() => toast('Copied.'), () => toast('Could not copy.')),
+  'sel-share': () => r?.selected && share(r.selected.text),
+  'sel-highlight': () => r?.selected && highlight(r.selected.start, r.selected.end),
+  'sel-note': () => r?.selected && highlight(r.selected.start, r.selected.end, true),
+  'sel-translate': () => { const s = r?.selected; if (!s) return; translate(s.text, r.book, () => highlight(s.start, s.end)); },
 };
