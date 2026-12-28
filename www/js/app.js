@@ -1,6 +1,6 @@
 // Library, shelves, book details, cards and account.
 import * as db from './db.js';
-import { importFile } from './books.js';
+import { importFile, tidy } from './books.js';
 import { openReader, readingSettings, saveFile } from './reader.js';
 import { backupText, restoreBackup } from './backup.js';
 import { openPdf } from './pdf.js';
@@ -144,8 +144,11 @@ async function importAll(items, load = async f => f) {
     const label = `Importing ${i + 1} of ${items.length}: ${item.name}`;
     $('p', busy).textContent = label;
     try {
-      const done = await importFile(await load(item), (n, total) => { $('p', busy).textContent = total ? `${label} (${Math.round(n / total * 95)}%)` : `${label} (saving…)`; });
-      results.push([item.name, done.duplicate ? 'Already in your library' : `Added in ${done.took.text + done.took.file} s (text ${done.took.text} s, saving ${done.took.file} s)`]);
+      const done = await importFile(await load(item), (n, total, stage) => {
+        $('p', busy).textContent = stage === 'copy' ? `${label} (copying ${Math.round(n / total * 100)}%)`
+          : total ? `${label} (${Math.round(n / total * 95)}%)` : `${label} (saving…)`;
+      });
+      results.push([item.name, done.duplicate ? 'Already in your library' : `Added in ${done.took.copy + done.took.text + done.took.file} s (copying ${done.took.copy} s, text ${done.took.text} s, saving ${done.took.file} s)`]);
     } catch (error) {
       console.error(error);
       const unclear = ['TypeError', 'RangeError', 'SyntaxError'].includes(error.name) || !error.message;
@@ -344,7 +347,9 @@ window.libooOpen = openLast;
 if (window.LibooNative?.takeWidgetOpen?.()) openLast();
 
 navigator.storage?.persist?.().catch(() => {});        // ask the phone not to clear the books when space is low
-db.sweep().catch(console.error).then(render).then(() => {
+// The library is shown first; clearing up after interrupted imports can wait.
+render().then(() => {
+  setTimeout(() => tidy().catch(console.error), 3000);
   // If Android restarted the app while a book was open, go back to it. The note is cleared
   // first, so a book that cannot open is not tried again and again.
   const wasOpen = localStorage.getItem('liboo-open');

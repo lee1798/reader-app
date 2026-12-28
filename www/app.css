@@ -91,6 +91,10 @@ input[type=range]{accent-color:var(--accent);height:36px;width:100%}
 .icon{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
 .ib{display:inline-flex;align-items:center;justify-content:center}.fab .icon{width:28px;height:28px}
 .view{background:var(--paper)}.ghost{pointer-events:none}
+/* pages sit side by side and are moved by scrolling */
+.reader:not(.scrolling) .view{left:0;right:0;overflow:hidden;box-shadow:none}
+.reader:not(.scrolling) .view .flow{margin:0 var(--margin)}
+.view .end{position:absolute;top:0;width:1px;height:1px}
 .clean .status{display:none}.clean .view{bottom:calc(14px + env(safe-area-inset-bottom))}
 .tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.tile{text-align:left;align-self:start}.tile .title{font-size:13px;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cover.tilecover{display:block;width:100%;height:auto;aspect-ratio:2/3}
@@ -111,7 +115,6 @@ input[type=range]{accent-color:var(--accent);height:36px;width:100%}
 .check{width:22px;flex:none;text-align:center;color:var(--accent)}
 .body.center{align-items:center;text-align:center}.body.center>*{max-width:100%}.body.center .row{text-align:left}
 /* page turning: neighbouring columns slide in across the whole width */
-.reader:not(.scrolling) .view{overflow-clip-margin:var(--margin)}
 .view{box-shadow:0 0 0 var(--margin) var(--paper)}
 .status{z-index:2;background:var(--paper)}
 /* reading settings */
@@ -159,3 +162,5 @@ label.btn{display:flex;flex-direction:row;align-items:center;justify-content:cen
 .reader .loading{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:4;display:flex;align-items:center;gap:10px;padding:10px 16px;border-radius:999px;background:var(--card,#fff);box-shadow:0 2px 12px #0004;font-size:14px;pointer-events:none;white-space:nowrap}
 .reader .loading[hidden]{display:none}
 .reader .loading .spinner{width:18px;height:18px;border-width:2px;margin:0}
+/* no falling snow behind a book or another full screen: it would keep the phone busy */
+body:has(.screen) .snow{display:none}

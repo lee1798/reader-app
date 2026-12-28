@@ -47,7 +47,12 @@ export async function openReader(bookId, onExit) {
   gestures(root);
   let waiting;
   r.view.addEventListener('scroll', () => {          // continuous scrolling: keep the page number and place up to date
-    if (!scrolling() || r.busy) return;
+    if (!r || r.busy) return;
+    if (!scrolling()) {
+      // Selecting text can make the phone scroll the pages by itself: put the page back.
+      if (!r.gliding && !r.dragging && Math.abs(r.view.scrollLeft - r.page * r.step) > 1) r.view.scrollLeft = r.page * r.step;
+      return;
+    }
     clearTimeout(waiting);
     waiting = setTimeout(() => {
       if (!r) return;
@@ -158,7 +163,6 @@ function prepare() {
   spare.classList.add('ghost');
   spare.setAttribute('aria-hidden', 'true');
   spare.style.cssText = 'visibility:hidden';
-  spare.querySelector('.flow').style.transition = 'none';
   r.view.before(spare);
   r.spare = spare;
   r.stale = false;
@@ -171,7 +175,7 @@ function cover() {
   ghost.getAnimations().forEach(a => a.cancel());
   ghost.style.visibility = 'visible';
   ghost.style.zIndex = '';
-  ghost.querySelector('.flow').style.transform = `translateX(${-r.page * r.step}px)`;
+  ghost.scrollLeft = r.page * r.step;
   return ghost;
 }
 function animate(ghost, direction, from) {
@@ -190,13 +194,46 @@ function animate(ghost, direction, from) {
 
 const scrolling = () => settings.anim === 'scroll';
 const flicking = () => performance.now() - (r?.turned || -1e9) < 500;
+// The width of the text on one screen; the view itself also holds a margin on each side.
+const textWidth = () => r.view.clientWidth - (scrolling() ? 0 : settings.margin * 2);
+
+// Pages are moved by scrolling. The phone then only draws what is on screen, instead of
+// redrawing the whole chapter for every step of a swipe.
+function halt() {
+  if (r?.gliding) cancelAnimationFrame(r.gliding);
+  if (r) r.gliding = 0;
+}
+function glide(to, ms) {
+  halt();
+  const me = r, from = me.view.scrollLeft, began = performance.now();
+  const step = () => {
+    const done = Math.min(1, (performance.now() - began) / ms);
+    me.view.scrollLeft = from + (to - from) * (1 - (1 - done) ** 3);
+    me.gliding = done < 1 && r === me ? requestAnimationFrame(step) : 0;
+  };
+  me.gliding = requestAnimationFrame(step);
+}
+// A marker after the last page, so that the last page can be scrolled fully into view.
+function markEnd() {
+  r.view.querySelector('.end')?.remove();
+  if (scrolling()) return;
+  const end = el('<i class="end" aria-hidden="true"></i>');
+  end.style.left = r.pages * r.step - 1 + 'px';
+  r.view.append(end);
+}
+// The hidden copy is only needed for some page styles, and where a chapter ends.
+// Making it when it is not needed would double the work for every new chapter.
+function getReady() {
+  clearTimeout(r.preparing);
+  if (settings.anim !== 'slide' || !r.page || r.page >= r.pages - 1) r.preparing = setTimeout(() => { if (r && (!r.spare || r.stale)) prepare(); }, 320);
+}
 function setColumns(box) {
   if (scrolling()) {
-    Object.assign(box.style, { width: r.view.clientWidth + 'px', height: 'auto', columnWidth: 'auto', columnGap: '0' });
+    Object.assign(box.style, { width: textWidth() + 'px', height: 'auto', columnWidth: 'auto', columnGap: '0' });
     box.querySelectorAll('img').forEach(img => { img.style.maxHeight = r.view.clientHeight - 8 + 'px'; });
     return r.view.clientHeight;
   }
-  const width = r.view.clientWidth, gap = settings.margin * 2;
+  const width = textWidth(), gap = settings.margin * 2;
   const two = width > 700 && width > r.view.clientHeight;
   Object.assign(box.style, {
     width: width + 'px', height: r.view.clientHeight + 'px', columnGap: gap + 'px',
@@ -205,7 +242,7 @@ function setColumns(box) {
   box.querySelectorAll('img').forEach(img => { img.style.maxHeight = r.view.clientHeight - 8 + 'px'; });
   return width + gap;
 }
-const countPages = box => scrolling() ? Math.max(1, Math.ceil((box.scrollHeight - 2) / r.view.clientHeight)) : Math.max(1, Math.ceil((box.scrollWidth + settings.margin * 2 - 1) / (r.view.clientWidth + settings.margin * 2)));
+const countPages = box => scrolling() ? Math.max(1, Math.ceil((box.scrollHeight - 2) / r.view.clientHeight)) : Math.max(1, Math.ceil((box.scrollWidth + settings.margin * 2 - 1) / r.view.clientWidth));
 
 // Loads one chapter and jumps to a character offset, an anchor, or the last page.
 // The chapters before and after are read ahead, so crossing a chapter does not stall.
@@ -257,16 +294,17 @@ async function show(ch, at = {}) {
   setTimeout(() => old.forEach(URL.revokeObjectURL), 600);    // the turning page may still show them
   r.urls = urls;
   r.ch = ch;
-  r.flow.style.transition = 'none';
-  r.flow.style.transform = 'none';
+  halt();
+  r.view.scrollLeft = 0;
   r.flow.replaceChildren(...holder.childNodes);
   paintHighlights();
   r.step = setColumns(r.flow);
   r.pages = countPages(r.flow);
   r.text = data.text;
   r.stale = true;
-  clearTimeout(r.preparing);
-  r.preparing = setTimeout(prepare, 320);
+  r.spare?.remove();
+  r.spare = null;
+  markEnd();
   for (const key of r.cache.keys()) if (Math.abs(key - ch) > 1) r.cache.delete(key);
   for (const n of [ch + 1, ch - 1]) if (n >= 0 && n < r.book.lengths.length) chapter(n).then(near => {
     for (const [, path] of near.html.matchAll(/data-img="([^"]+)"/g)) if (r === me) pictures(path.replace(/&amp;/g, '&')).catch(() => {});
@@ -287,6 +325,7 @@ async function show(ch, at = {}) {
       status();
     }
   }
+  getReady();
   if (at.off !== undefined) r.off = at.off;     // keep the exact place through font changes
   return true;                                   // false means the reader went somewhere else meanwhile
 }
@@ -294,12 +333,11 @@ async function show(ch, at = {}) {
 // The page moves first. Saving and counting wait until the movement has finished.
 function setPage(page, slide = 0, wait = slide) {
   r.page = Math.max(0, Math.min(page, r.pages - 1));
-  if (scrolling()) {
-    r.flow.style.transform = 'none';
-    r.view.scrollTop = r.page * r.step;
-  } else {
-    r.flow.style.transition = slide ? `transform ${slide}ms cubic-bezier(.2,.7,.3,1)` : 'none';
-    r.flow.style.transform = `translateX(${-r.page * r.step}px)`;
+  halt();
+  if (scrolling()) r.view.scrollTop = r.page * r.step;
+  else {
+    if (slide) glide(r.page * r.step, slide);
+    else r.view.scrollLeft = r.page * r.step;
     r.view.scrollTop = 0;
   }
   r.view.style.transform = 'none';
@@ -315,6 +353,7 @@ function settle() {
   r.off = firstOffset();
   status();
   save();
+  getReady();
 }
 const flush = () => { if (r?.pending) { clearTimeout(r.pending); settle(); } };
 
@@ -337,7 +376,7 @@ async function turn(direction, from = 0) {
   if (inChapter && hurry) return setPage(next, 0, 250);   // place is saved once the flicking stops
   if (inChapter && ['slide', 'none', 'scroll'].includes(settings.anim)) {
     const left = 1 - Math.min(1, Math.abs(from) / innerWidth);      // less distance left, less time
-    return setPage(next, settings.anim === 'slide' && moves() ? Math.round(90 + 130 * left) : 0);
+    return setPage(next, settings.anim === 'slide' && moves() ? Math.round(70 + 110 * left) : 0);
   }
   if (inChapter || (ch >= 0 && ch < r.book.lengths.length)) {
     flush();
@@ -455,7 +494,7 @@ function save() {
 // A small book is counted exactly. For a big one, three sample chapters show how much text fits
 // on a page, so there is nothing running in the background while you read.
 const EXACT_PARTS = 6;
-const layoutKey = () => JSON.stringify([2, r.view.clientWidth, r.view.clientHeight, settings.size, settings.line, settings.margin, settings.font, settings.align, settings.hyphen, scrolling()]);
+const layoutKey = () => JSON.stringify([3, r.view.clientWidth, r.view.clientHeight, settings.size, settings.line, settings.margin, settings.font, settings.align, settings.hyphen, scrolling()]);
 async function estimate() {
   const me = r, token = r.layout = uid(), box = $('.measure', r.root), { book } = r;
   const key = layoutKey(), store = `liboo-pages-${book.id}`;
@@ -486,7 +525,7 @@ async function estimate() {
       characters += book.lengths[i];
     }
     const perChar = characters ? pages / characters
-      : .5 * settings.size * settings.size * settings.line / Math.max(1, r.view.clientWidth * r.view.clientHeight);
+      : .5 * settings.size * settings.size * settings.line / Math.max(1, textWidth() * r.view.clientHeight);
     book.lengths.forEach((n, i) => { est[i] = Math.max(1, Math.round(n * perChar + (book.pictures?.[i] || 0) * .8)); });
   }
   if (stale()) return;
@@ -571,7 +610,7 @@ function gestures(view) {
       return;
     }
     r.touched = Date.now();
-    r.flow.style.transition = 'none';
+    if (r.gliding) { halt(); r.view.scrollLeft = r.page * r.step; }   // a new swipe starts from a whole page
     start = { x: e.clientX, y: e.clientY, time: Date.now() };
   });
   view.addEventListener('pointermove', e => {
@@ -586,16 +625,19 @@ function gestures(view) {
     if (!start || r.busy || !window.getSelection().isCollapsed) return;   // do not drag a page that is still loading
     const dx = e.clientX - start.x;
     if (!start.drag && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(e.clientY - start.y)) {
-      start.drag = true;
+      start.drag = r.dragging = true;
       view.setPointerCapture(e.pointerId);
     }
-    if (!start.drag || !moves() || settings.anim === 'vertical' || flicking()) return;
+    if (!start.drag || !moves() || settings.anim === 'vertical' || (flicking() && settings.anim !== 'slide')) return;
     r.touched = Date.now();
-    if (settings.anim === 'slide') r.flow.style.transform = `translateX(${dx - r.page * r.step}px)`;
-    else r.view.style.transform = `translateX(${dx}px)`;
+    if (settings.anim === 'slide') {
+      const to = r.page * r.step - dx, inside = Math.max(0, Math.min(to, (r.pages - 1) * r.step));
+      r.view.scrollLeft = inside;
+      r.view.style.transform = to === inside ? 'none' : `translateX(${inside - to}px)`;    // past the end of the chapter
+    } else r.view.style.transform = `translateX(${dx}px)`;
   });
   // However the touch ends, the page must never be left half way.
-  const settleBack = () => { if (start?.drag && r) setPage(r.page, 160); start = null; };
+  const settleBack = () => { if (r) r.dragging = false; if (start?.drag && r) setPage(r.page, 160); start = null; };
   view.addEventListener('pointercancel', e => { lift(e); settleBack(); });
   // (A child losing its automatic touch capture bubbles up here too, so only our own capture counts.)
   view.addEventListener('lostpointercapture', e => { if (e.target === view) setTimeout(settleBack); });
@@ -606,6 +648,7 @@ function gestures(view) {
     // A very fast flick on a busy phone can arrive without any movement in between.
     const drag = start.drag || (window.getSelection().isCollapsed && Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(e.clientY - y));
     start = null;
+    r.dragging = false;
     if (drag) {
       // A quick flick turns the page even when it is short.
       const far = Math.abs(dx) > view.clientWidth * .1, flick = Math.abs(dx) > 18 && Math.abs(dx) / (Date.now() - time) > .3;

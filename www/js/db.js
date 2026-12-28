@@ -51,9 +51,11 @@ export const putMany = (store, entries) => run(store, 'readwrite', s => { for (c
 export async function sweep() {
   const books = new Set(await run('books', 'readonly', s => s.getAllKeys()));
   for (const store of ['chapters', 'images']) {
-    const keys = await run(store, 'readonly', s => s.getAllKeys());
-    for (const id of new Set(keys.map(k => String(k).split('/')[0]))) {
+    // Look at one key of each book and skip over the rest, so big books cost no more than small ones.
+    for (let after = '', key; (key = await run(store, 'readonly', s => s.getKey(IDBKeyRange.lowerBound(after, true)))) !== undefined;) {
+      const id = String(key).split('/')[0];
       if (!books.has(id)) await del(store, IDBKeyRange.bound(id + '/', id + '/\uffff'));
+      after = id + '/\uffff';
     }
   }
 }

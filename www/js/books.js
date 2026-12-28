@@ -238,15 +238,46 @@ async function readPlain(book, file, isHtml) {
   await addChapters(book, root, 'book');
 }
 
+// A file picked from the phone is read through Android, where jumping around inside a big
+// file can be very slow. So it is read once from start to end, and the work is done on that copy.
+async function localCopy(file, progress) {
+  if (file.path) return file;                         // already copied by the folder screens
+  try {
+    const reader = file.stream().getReader(), pieces = [];
+    let chunks = [], waiting = 0, done = 0, shown = 0;
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      chunks.push(next.value);
+      waiting += next.value.length;
+      done += next.value.length;
+      if (waiting >= 8 << 20) { pieces.push(new Blob(chunks)); chunks = []; waiting = 0; }   // keep memory low
+      if (performance.now() - shown > 200) { shown = performance.now(); progress?.(done, file.size, 'copy'); }
+    }
+    if (done !== file.size) return file;
+    return new File([...pieces, ...chunks], file.name);
+  } catch (error) {
+    note(`Could not copy the file first (${error?.name}: ${error?.message})`);
+    return file;
+  }
+}
+
 // One import at a time: two at once could undo each other.
 let queue = Promise.resolve();
-export function importFile(file, progress) {
-  const result = queue.then(() => importOne(file, progress));
+function inTurn(work) {
+  const result = queue.then(work);
   queue = result.catch(() => {});
   return result;
 }
+export const importFile = (file, progress) => inTurn(async () => {
+  const started = Date.now();
+  const local = await localCopy(file, progress);
+  return importOne(local, progress, Math.round((Date.now() - started) / 1000));
+});
+// Clearing up leftovers waits its turn too, so it never removes a book that is being added.
+export const tidy = () => inTurn(db.sweep);
 
-async function importOne(file, progress) {
+async function importOne(file, progress, copied) {
   const ext = file.name.split('.').pop().toLowerCase();
   if (!['epub', 'txt', 'html', 'htm', 'pdf'].includes(ext)) throw new Error('Only EPUB, PDF, TXT and HTML files work.');
   if (!file.size) throw new Error('The file is empty.');
@@ -274,13 +305,13 @@ async function importOne(file, progress) {
     if (!book.lengths.length && !book.pages) throw new Error('No readable text was found.');
     const textDone = book.textDone || Date.now();
     delete book.textDone;
-    book.took = { text: Math.round((textDone - started) / 1000), file: Math.round((Date.now() - textDone) / 1000) };
+    book.took = { copy: copied, text: Math.round((textDone - started) / 1000), file: Math.round((Date.now() - textDone) / 1000) };
     restored(book);                    // reading place from a backup, if there is one
     await db.put('books', book);       // written last, so a failed import never shows up
   } catch (error) {
     await db.deleteBook(id);
     throw error;
   }
-  note(`Imported ${(file.size / 1048576).toFixed(0)} MB: text ${book.took.text} s, saving the file ${book.took.file} s`);
+  note(`Imported ${(file.size / 1048576).toFixed(0)} MB: copying ${copied} s, text ${book.took.text} s, saving the file ${book.took.file} s`);
   return { id, took: book.took };
 }
