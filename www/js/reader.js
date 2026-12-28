@@ -1,7 +1,7 @@
 // The reading screen: one chapter in memory at a time, laid out as columns, one column per page.
 import * as db from './db.js';
 import { pictureReader } from './books.js';
-import { $, el, esc, on, screen, sheet, back, toast, settings, saveSettings, uid, today, native, icon, zoom, loadFont, report, friendly } from './util.js';
+import { $, el, esc, on, screen, sheet, back, toast, settings, saveSettings, uid, today, native, icon, zoom, loadFont, report, friendly, note } from './util.js';
 import { translate } from './translate.js';
 
 const FONTS = { serif: 'Lora, Georgia, serif', classic: 'Merriweather, "Times New Roman", serif', sans: 'Inter, Roboto, sans-serif', mukta: '"Mukta Malar"', noto: '"Noto Sans Tamil"', hind: '"Hind Madurai"' };
@@ -19,6 +19,7 @@ export async function openReader(bookId, onExit) {
   const root = screen(`
     <div class="view" tabindex="0" aria-label="Book page"><div class="flow"><div class="skeleton">${'<i></i>'.repeat(14)}</div></div></div>
     <div class="measure" aria-hidden="true"></div>
+    <div class="loading" role="status" hidden><div class="spinner"></div><span>Loading page…</span></div>
     <div class="status"><span class="chapname"></span><button data-act="chrome" class="counter"></button></div>
     <header class="top"><button class="ib" data-act="exit" aria-label="Back">${icon('back')}</button><h1>${esc(book.title)}</h1><button class="ib" data-act="bookmark" aria-label="Bookmark">${icon('bookmark')}</button></header>
     <footer class="bottom">
@@ -188,6 +189,7 @@ function animate(ghost, direction, from) {
 }
 
 const scrolling = () => settings.anim === 'scroll';
+const flicking = () => performance.now() - (r?.turned || -1e9) < 500;
 function setColumns(box) {
   if (scrolling()) {
     Object.assign(box.style, { width: r.view.clientWidth + 'px', height: 'auto', columnWidth: 'auto', columnGap: '0' });
@@ -209,18 +211,36 @@ const countPages = box => scrolling() ? Math.max(1, Math.ceil((box.scrollHeight 
 // The chapters before and after are read ahead, so crossing a chapter does not stall.
 function chapter(ch) {
   const me = r;
-  if (!me.cache.has(ch)) me.cache.set(ch, db.get('chapters', `${me.book.id}/${ch}`).then(data => {
-    if (data) return data;
+  if (!me.cache.has(ch)) me.cache.set(ch, part(me, ch, () => r === me && Math.abs(ch - me.wanted) <= 1).catch(error => {
     me.cache.delete(ch);
-    throw friendly('Some pages of this book are missing. Delete it and import it again.');
+    throw error;
   }));
   return me.cache.get(ch);
 }
+async function part(me, ch, wanted) {
+  const { data, attempt, reason } = await db.readPart(`${me.book.id}/${ch}`, wanted);
+  if (attempt) note(`Part ${ch + 1} of ${me.book.lengths.length}: ${data ? 'loaded after' : 'gave up after'} ${attempt} more tries (${reason})`);
+  if (data) return data;
+  throw friendly('This page did not load. Wait a moment and try again.');
+}
+
 async function show(ch, at = {}) {
   const me = r;
   if (!me) return;
   const token = ++me.token;
-  const data = await chapter(ch);
+  me.wanted = ch;
+  const spinner = $('.loading', me.root);
+  const slow = setTimeout(() => { spinner.hidden = false; }, 400);
+  let data;
+  try {
+    data = await chapter(ch);
+  } catch (error) {
+    if (r !== me || token !== me.token) return;       // the reader has already gone elsewhere
+    throw error;
+  } finally {
+    clearTimeout(slow);
+    if (token === me.token) spinner.hidden = true;
+  }
   if (r !== me || token !== me.token) return;
   const holder = el('<div></div>');
   holder.innerHTML = data.html;                 // already cleaned at import time
@@ -248,7 +268,9 @@ async function show(ch, at = {}) {
   clearTimeout(r.preparing);
   r.preparing = setTimeout(prepare, 320);
   for (const key of r.cache.keys()) if (Math.abs(key - ch) > 1) r.cache.delete(key);
-  for (const n of [ch - 1, ch + 1]) if (n >= 0 && n < r.book.lengths.length) chapter(n).catch(() => {});
+  for (const n of [ch + 1, ch - 1]) if (n >= 0 && n < r.book.lengths.length) chapter(n).then(near => {
+    for (const [, path] of near.html.matchAll(/data-img="([^"]+)"/g)) if (r === me) pictures(path.replace(/&amp;/g, '&')).catch(() => {});
+  }).catch(() => {});
   r.size = `${r.view.clientWidth}x${r.view.clientHeight}`;
 
   let page = 0;
@@ -266,6 +288,7 @@ async function show(ch, at = {}) {
     }
   }
   if (at.off !== undefined) r.off = at.off;     // keep the exact place through font changes
+  return true;                                   // false means the reader went somewhere else meanwhile
 }
 
 // The page moves first. Saving and counting wait until the movement has finished.
@@ -281,8 +304,10 @@ function setPage(page, slide = 0, wait = slide) {
   }
   r.view.style.transform = 'none';
   clearTimeout(r.pending);
-  if (wait) r.pending = setTimeout(settle, wait + 40);
-  else settle();
+  if (!wait) return settle();
+  r.pending = setTimeout(settle, wait + 40);
+  const { current, total } = numbers();          // the page number follows at once
+  r.root.querySelectorAll('.counter').forEach(n => { n.textContent = `${current}/${total}`; });
 }
 function settle() {
   if (!r) return;
@@ -294,26 +319,48 @@ function settle() {
 const flush = () => { if (r?.pending) { clearTimeout(r.pending); settle(); } };
 
 async function turn(direction, from = 0) {
-  if (!r || r.busy) return;
+  if (!r) return;
+  if (r.busy) {
+    const spinner = $('.loading', r.root);
+    if (spinner.hidden || performance.now() - r.waitingSince < 1500) { r.queued = direction; return; }   // do it next
+    r.token++;                                   // it has been loading a long time: stop waiting for it
+    r.busy = false;
+    spinner.hidden = true;
+    if (r.spare) r.spare.style.visibility = 'hidden';
+  }
+  r.queued = 0;                                  // an older waiting swipe no longer applies
+  const hurry = flicking();                      // flipping quickly to find a place: no animation
+  r.turned = performance.now();
   r.touched = Date.now();
   const next = r.page + direction, ch = r.ch + direction;
   const inChapter = next >= 0 && next < r.pages;
+  if (inChapter && hurry) return setPage(next, 0, 250);   // place is saved once the flicking stops
   if (inChapter && ['slide', 'none', 'scroll'].includes(settings.anim)) {
     const left = 1 - Math.min(1, Math.abs(from) / innerWidth);      // less distance left, less time
     return setPage(next, settings.anim === 'slide' && moves() ? Math.round(90 + 130 * left) : 0);
   }
   if (inChapter || (ch >= 0 && ch < r.book.lengths.length)) {
     flush();
-    const ghost = cover(), me = r;
+    const ghost = hurry ? null : cover(), me = r;
+    if (hurry && me.spare) me.spare.style.visibility = 'hidden';
     r.busy = true;
+    r.waitingSince = performance.now();
     try {
       if (inChapter) setPage(next, 0, 220);
-      else await show(ch, direction > 0 ? {} : { end: true });
+      else if (!await show(ch, direction > 0 ? {} : { end: true })) return;    // given up on by the reader
+    } catch (error) {
+      if (ghost) ghost.style.visibility = 'hidden';
+      if (r === me) setPage(me.page);                  // put the page we were on back
+      throw error;
     } finally {
       me.busy = false;
       me.view.style.transform = 'none';
     }
-    if (r === me) animate(ghost, direction, from);
+    if (r !== me) return;
+    animate(ghost, direction, from);
+    const queued = me.queued;
+    me.queued = 0;
+    if (queued) turn(queued);
     return;
   }
   setPage(r.page, 160);
@@ -410,7 +457,7 @@ function save() {
 const EXACT_PARTS = 6;
 const layoutKey = () => JSON.stringify([2, r.view.clientWidth, r.view.clientHeight, settings.size, settings.line, settings.margin, settings.font, settings.align, settings.hyphen, scrolling()]);
 async function estimate() {
-  const token = r.layout = uid(), box = $('.measure', r.root), { book } = r;
+  const me = r, token = r.layout = uid(), box = $('.measure', r.root), { book } = r;
   const key = layoutKey(), store = `liboo-pages-${book.id}`;
   try {
     const saved = JSON.parse(localStorage.getItem(store));
@@ -418,7 +465,7 @@ async function estimate() {
   } catch {}
   const stale = () => !r || r.layout !== token;
   const measure = async (i, pictures) => {
-    const data = await db.get('chapters', `${book.id}/${i}`);
+    const data = await part(me, i, () => !stale());
     if (stale()) return 0;
     box.innerHTML = data.html.replace(/<img[^>]*>/g, pictures ? '<p class="imgspace"></p>' : '');
     setColumns(box);
@@ -469,8 +516,7 @@ async function goPage(target) {
     const pages = r.est?.[i] ?? 1;
     if (left <= pages || i === r.book.lengths.length - 1) {
       remember();
-      await show(i);
-      if (r !== me) return;
+      if (!await show(i) || r !== me) return;
       setPage(Math.min(left, r.pages) - 1);
       return landed();
     }
@@ -500,7 +546,7 @@ function forget() {
   r.from = r.landed = null;
   $('.backjump', r.root).hidden = true;
 }
-async function jump(ch, at) { if (!r) return; remember(); await show(ch, at); landed(); }
+async function jump(ch, at) { if (!r) return; remember(); if (await show(ch, at)) landed(); }
 
 // ---- touch: tap edges to turn, tap the middle for the menu, drag to swipe ----
 function gestures(view) {
@@ -537,13 +583,13 @@ function gestures(view) {
       }
       return;
     }
-    if (!start || !window.getSelection().isCollapsed) return;
+    if (!start || r.busy || !window.getSelection().isCollapsed) return;   // do not drag a page that is still loading
     const dx = e.clientX - start.x;
     if (!start.drag && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(e.clientY - start.y)) {
       start.drag = true;
       view.setPointerCapture(e.pointerId);
     }
-    if (!start.drag || !moves() || settings.anim === 'vertical') return;
+    if (!start.drag || !moves() || settings.anim === 'vertical' || flicking()) return;
     r.touched = Date.now();
     if (settings.anim === 'slide') r.flow.style.transform = `translateX(${dx - r.page * r.step}px)`;
     else r.view.style.transform = `translateX(${dx}px)`;
@@ -555,8 +601,10 @@ function gestures(view) {
   view.addEventListener('lostpointercapture', e => { if (e.target === view) setTimeout(settleBack); });
   view.addEventListener('pointerup', e => {
     if (lift(e) || !start) return;
-    const { x, time, drag } = start;
+    const { x, y, time } = start;
     const dx = e.clientX - x;
+    // A very fast flick on a busy phone can arrive without any movement in between.
+    const drag = start.drag || (window.getSelection().isCollapsed && Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(e.clientY - y));
     start = null;
     if (drag) {
       // A quick flick turns the page even when it is short.
@@ -585,7 +633,7 @@ async function follow(link) {
   const ch = r.book.anchors[`${file}#${anchor}`] ?? r.book.files[file];
   if (ch === undefined) return;
   if (anchor && link.textContent.trim().length <= 4) {            // short link text such as [1] is a footnote
-    const data = await db.get('chapters', `${r.book.id}/${ch}`);
+    const { data } = await db.readPart(`${me.book.id}/${ch}`, () => r === me);
     if (r !== me || !data) return;
     const holder = el(`<div>${data.html.replace(/<img[^>]*>/g, '')}</div>`);
     let note = holder.querySelector(`[data-id="${CSS.escape(anchor)}"]`);
@@ -689,7 +737,7 @@ function search() {
     hits = [];
     results.textContent = 'Searching…';
     for (let ch = 0; ch < r.book.lengths.length && hits.length < 100; ch++) {
-      const text = (await db.get('chapters', `${me.book.id}/${ch}`))?.text || '';
+      const text = (await db.readPart(`${me.book.id}/${ch}`, () => r === me && mine === round)).data?.text || '';
       if (r !== me || mine !== round || !node.isConnected) return;
       const low = text.toLowerCase(), q = query.toLowerCase();
       for (let at = low.indexOf(q); at >= 0 && hits.length < 100; at = low.indexOf(q, at + q.length)) {
@@ -876,6 +924,7 @@ const actions = {
   async bookmark() {
     const me = r;
     if (!me || me.off === undefined) return;          // still opening
+    flush();
     const existing = r.notes.find(n => n.type === 'bookmark' && n.ch === r.ch && pageOfOffset(n.start) === r.page);
     if (existing) {
       await db.del('notes', existing.id);

@@ -14,13 +14,17 @@ export function el(html) {
 // and the details are kept on the phone so they can be copied from Account.
 export const friendly = message => Object.assign(new Error(message), { friendly: true });
 let lastReport = 0;
-export function report(error) {
-  console.error(error);
+// A line for the error report that shows nothing on screen.
+export function note(line) {
   try {
     const list = JSON.parse(localStorage.getItem('liboo-errors') || '[]');
-    list.unshift(`${new Date().toISOString()} ${error?.message || error}\n${error?.stack || ''}`.slice(0, 700));
-    localStorage.setItem('liboo-errors', JSON.stringify(list.slice(0, 20)));
+    list.unshift(`${new Date().toISOString()} ${line}`.slice(0, 700));
+    localStorage.setItem('liboo-errors', JSON.stringify(list.slice(0, 30)));
   } catch {}
+}
+export function report(error) {
+  console.error(error);
+  note(`${error?.message || error}\n${error?.stack || ''}`);
   if (Date.now() - lastReport < 3000) return;
   lastReport = Date.now();
   toast(error?.friendly ? error.message : error?.name === 'QuotaExceededError' ? 'The phone is out of storage space.' : 'Something went wrong. Please try again.');

@@ -113,7 +113,6 @@ input[type=range]{accent-color:var(--accent);height:36px;width:100%}
 /* page turning: neighbouring columns slide in across the whole width */
 .reader:not(.scrolling) .view{overflow-clip-margin:var(--margin)}
 .view{box-shadow:0 0 0 var(--margin) var(--paper)}
-.flow{will-change:transform}
 .status{z-index:2;background:var(--paper)}
 /* reading settings */
 .sheet.prefs{padding-top:8px;gap:10px;max-height:62vh}
@@ -155,3 +154,8 @@ input[type=range]{accent-color:var(--accent);height:36px;width:100%}
 
 /* A file button that looks like the other buttons */
 label.btn{display:flex;flex-direction:row;align-items:center;justify-content:center;box-sizing:border-box}
+
+/* Shown while a page is being fetched */
+.reader .loading{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:4;display:flex;align-items:center;gap:10px;padding:10px 16px;border-radius:999px;background:var(--card,#fff);box-shadow:0 2px 12px #0004;font-size:14px;pointer-events:none;white-space:nowrap}
+.reader .loading[hidden]{display:none}
+.reader .loading .spinner{width:18px;height:18px;border-width:2px;margin:0}

@@ -3,7 +3,7 @@ import * as db from './db.js';
 import { readPdf } from './pdf.js';
 import { openZip } from './zip.js';
 import { restored } from './backup.js';
-import { friendly } from './util.js';
+import { friendly, note } from './util.js';
 
 const PART_LIMIT = 40000;   // characters; bigger chapters are split so pages stay fast
 const PART_IMAGES = 12;     // and no more pictures than this are held at once
@@ -126,14 +126,33 @@ const TYPES = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'i
 // (Books imported by an earlier version have them saved one by one.)
 export function pictureReader(bookId) {
   let zip;
-  return async path => {
-    const saved = await db.get('images', `${bookId}/${path}`);
-    if (saved) return saved;
-    zip ||= db.get('images', `${bookId}/file`).then(file => file && openZip(file));
-    const book = await zip.catch(() => null);
-    if (!book?.has(path)) return null;
-    return new Blob([await book.blob(path)], { type: TYPES[path.split('.').pop().toLowerCase()] || '' });
+  const recent = new Map();                      // the last few pictures, so flipping back and forth is quick
+  return path => {
+    let found = recent.get(path);
+    if (!found) {
+      recent.set(path, found = fetchPicture(path));
+      found.then(blob => blob || recent.delete(path), () => recent.delete(path));
+      if (recent.size > 16) recent.delete(recent.keys().next().value);
+    }
+    return found;
   };
+  async function fetchPicture(path) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const saved = await db.get('images', `${bookId}/${path}`);
+        if (saved) return saved;
+        zip ||= db.get('images', `${bookId}/file`).then(file => file && openZip(file));
+        const book = await zip;
+        if (!book) zip = null;                        // not there this time: ask again later
+        else return book.has(path) ? new Blob([await book.blob(path)], { type: TYPES[path.split('.').pop().toLowerCase()] || '' }) : null;
+      } catch (error) {
+        zip = null;
+        if (attempt >= 2) throw error;
+      }
+      if (attempt >= 2) return null;
+      await new Promise(done => setTimeout(done, 400 * (attempt + 1)));
+    }
+  }
 }
 
 async function readEpub(book, file, progress) {
@@ -190,6 +209,7 @@ async function readEpub(book, file, progress) {
   const coverId = tags(opf, 'meta').find(m => m.getAttribute('name') === 'cover')?.getAttribute('content');
   const cover = [...items.values()].find(i => i.props.includes('cover-image')) || items.get(coverId);
   progress?.();                                   // text is ready; now keep a copy of the file
+  book.textDone = Date.now();
   if (cover && zip.has(cover.path)) {
     await db.put('images', await thumbnail(new Blob([await zip.blob(cover.path)], { type: cover.type })), `${book.id}/${cover.path}`);
     book.cover = cover.path;
@@ -246,16 +266,21 @@ async function importOne(file, progress) {
     size: file.size, added: Date.now(), lastRead: 0, percent: 0, finished: false, pos: { ch: 0, off: 0 },
     color: COLORS[parseInt(id[0], 16) % COLORS.length], lengths: [], pictures: [], files: {}, anchors: {}, toc: [], path: file.path,
   };
+  const started = Date.now();
   try {
     if (ext === 'epub') await readEpub(book, file, progress);
     else if (ext === 'pdf') await readPdf(book, file);
     else await readPlain(book, file, ext !== 'txt');
     if (!book.lengths.length && !book.pages) throw new Error('No readable text was found.');
+    const textDone = book.textDone || Date.now();
+    delete book.textDone;
+    book.took = { text: Math.round((textDone - started) / 1000), file: Math.round((Date.now() - textDone) / 1000) };
     restored(book);                    // reading place from a backup, if there is one
     await db.put('books', book);       // written last, so a failed import never shows up
   } catch (error) {
     await db.deleteBook(id);
     throw error;
   }
-  return { id };
+  note(`Imported ${(file.size / 1048576).toFixed(0)} MB: text ${book.took.text} s, saving the file ${book.took.file} s`);
+  return { id, took: book.took };
 }

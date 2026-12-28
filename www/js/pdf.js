@@ -1,7 +1,7 @@
 // PDF books: one page at a time, drawn on a canvas, with pinch zoom from 1x to 5x.
 // A see-through text layer over the page lets you select words to translate, copy or highlight.
 import * as db from './db.js';
-import { $, el, esc, on, screen, sheet, back, toast, settings, native, icon, uid, today, report, friendly } from './util.js';
+import { $, el, esc, on, screen, sheet, back, toast, settings, native, icon, uid, today, report, friendly, note } from './util.js';
 import { translate } from './translate.js';
 
 const COLORS = ['#f9b4cc', '#e2c3f0', '#ffd9a8', '#cbe8d6', '#c2d9f5'];
@@ -79,9 +79,12 @@ export async function openPdf(book, onExit) {
   }
 
   const draw = () => paintPage().catch(error => {
-    if (!closed && error.name !== 'RenderingCancelledException') report(friendly('This page could not be shown.'));
+    if (closed || error.name === 'RenderingCancelledException') return;
+    note(`PDF page ${number} zoom ${zoom} width ${box.clientWidth}: ${error.name}: ${error.message}`);
+    report(friendly('This page could not be shown.'));
   });
   async function paintPage() {
+    if (!doc) return;                              // still opening
     task?.cancel();
     const mine = ++drawing;
     const page = await doc.getPage(number);

@@ -145,7 +145,7 @@ async function importAll(items, load = async f => f) {
     $('p', busy).textContent = label;
     try {
       const done = await importFile(await load(item), (n, total) => { $('p', busy).textContent = total ? `${label} (${Math.round(n / total * 95)}%)` : `${label} (saving…)`; });
-      results.push([item.name, done.duplicate ? 'Already in your library' : 'Added']);
+      results.push([item.name, done.duplicate ? 'Already in your library' : `Added in ${done.took.text + done.took.file} s (text ${done.took.text} s, saving ${done.took.file} s)`]);
     } catch (error) {
       console.error(error);
       const unclear = ['TypeError', 'RangeError', 'SyntaxError'].includes(error.name) || !error.message;

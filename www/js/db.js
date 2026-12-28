@@ -60,6 +60,29 @@ export async function sweep() {
 
 export const notesOf = bookId => run('notes', 'readonly', s => s.index('book').getAll(bookId));
 
+// Some phones fail to hand back a part of a large book for a little while (the part is not lost).
+// So keep asking, with longer pauses and a fresh connection, for as long as the page is still wanted.
+const pauses = [150, 300, 600, 1200, 2000, 3000, 4000, ...Array(16).fill(5000)];   // about a minute and a half in all
+export async function readPart(key, wanted = () => true) {
+  let reason = 'not returned';
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const data = await get('chapters', key);
+      if (data) return { data, attempt, reason };
+    } catch (error) {
+      reason = `${error?.name}: ${error?.message}`;
+    }
+    if (attempt >= pauses.length || !wanted()) return { data: null, attempt, reason };
+    await new Promise(done => setTimeout(done, pauses[attempt]));
+    if (attempt % 3 === 2) reopen();
+  }
+}
+function reopen() {
+  const old = handle;
+  handle = null;
+  old?.then(db => db.close()).catch(() => {});
+}
+
 // Every chapter and image key starts with the book id.
 export async function deleteBook(id) {
   const range = IDBKeyRange.bound(id + '/', id + '/\uffff');
