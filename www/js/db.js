@@ -86,11 +86,17 @@ function reopen() {
 }
 
 // Every chapter and image key starts with the book id.
-export async function deleteBook(id) {
+// This removes only what an import writes, so it is safe to use when an import fails.
+export async function discard(id) {
   const range = IDBKeyRange.bound(id + '/', id + '/\uffff');
   await del('chapters', range);
   await del('images', range);
-  for (const n of await notesOf(id)) await del('notes', n.id);
+}
+
+export async function deleteBook(id) {
+  await discard(id);
+  // Saved words are kept: they are the reader's own cards, not part of the book.
+  for (const n of await notesOf(id)) if (n.type !== 'word') await del('notes', n.id);
   for (const s of await all('shelves')) {
     if (s.books.includes(id)) await put('shelves', { ...s, books: s.books.filter(b => b !== id) });
   }

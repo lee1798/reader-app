@@ -84,6 +84,9 @@ export function sheet(html, actions = {}) {
   return node;
 }
 
+// True when no other screen or sheet lies over this one.
+export const onTop = node => [...document.querySelectorAll('.screen, .scrim')].at(-1) === node;
+
 export function toast(message) {
   $('.toast')?.remove();
   const node = el(`<div class="toast" role="status">${esc(message)}</div>`);

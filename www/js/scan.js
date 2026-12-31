@@ -10,8 +10,17 @@ async function smaller(file) {
   return canvas.toDataURL('image/jpeg', .85).split(',')[1];
 }
 
+function needKey() {
+  const node = screen(`<div class="head"><button class="ib" data-act="close" aria-label="Back">${icon('back')}</button><h1 class="grow">Scan</h1></div>
+    <div class="body"><div class="empty">${icon('camera')}<h2>Scan a printed page</h2><p>Take a photo of a page, then select words to translate them.</p><p class="sm">This needs your Gemini API key. You add it once, in Account.</p><button class="btn pri" data-act="addkey">Add key</button></div></div>`);
+  on(node, {
+    close: back,
+    async addkey() { await back(); dispatchEvent(new Event('liboo-addkey')); },
+  });
+}
+
 export function scanPage() {
-  if (!settings.key) return toast('To scan a page, first add your Gemini API key in Account.');
+  if (!settings.key) return needKey();
   const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' });
   input.setAttribute('capture', 'environment');
   input.onchange = () => input.files[0] && readPage(input.files[0]);

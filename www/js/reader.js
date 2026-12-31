@@ -1,11 +1,11 @@
 // The reading screen: one chapter in memory at a time, laid out as columns, one column per page.
 import * as db from './db.js';
 import { pictureReader } from './books.js';
-import { $, el, esc, on, screen, sheet, back, toast, settings, saveSettings, uid, today, native, icon, zoom, loadFont, report, friendly, note } from './util.js';
+import { $, el, esc, on, screen, sheet, back, toast, settings, saveSettings, uid, today, native, icon, zoom, loadFont, report, friendly, note, onTop } from './util.js';
 import { translate } from './translate.js';
 
-const FONTS = { serif: 'Lora, Georgia, serif', classic: 'Merriweather, "Times New Roman", serif', sans: 'Inter, Roboto, sans-serif', mukta: '"Mukta Malar"', noto: '"Noto Sans Tamil"', hind: '"Hind Madurai"' };
-const FONT_NAMES = { serif: 'Lora', classic: 'Merriweather', sans: 'Inter', mukta: 'Mukta Malar', noto: 'Noto Sans Tamil', hind: 'Hind Madurai' };
+const FONTS = { serif: 'Lora, Georgia, serif', classic: 'Merriweather, "Times New Roman", serif', sans: 'Inter, Roboto, sans-serif', droid: '"Droid Serif", serif', opensans: '"Open Sans", sans-serif', mukta: '"Mukta Malar"', noto: '"Noto Sans Tamil"', hind: '"Hind Madurai"' };
+const FONT_NAMES = { serif: 'Lora', classic: 'Merriweather', sans: 'Inter', droid: 'Droid Serif', opensans: 'Open Sans', mukta: 'Mukta Malar', noto: 'Noto Sans Tamil', hind: 'Hind Madurai' };
 const family = id => FONTS[id] || `"${id}", Georgia, serif`;
 // Pages must be measured with the real font, so wait for it first.
 const fontsReady = () => Promise.all([400, 700].map(w => document.fonts.load(`${w} ${settings.size}px ${family(settings.font)}, "Noto Sans Tamil"`, 'a அ'))).catch(() => {});
@@ -88,7 +88,7 @@ export async function openReader(bookId, onExit) {
   if (r !== me) return;
   applyLook();
   applyDevice();
-  window.libooKey = direction => { if (document.body.lastElementChild === root) turn(direction); };
+  window.libooKey = direction => { if (onTop(root)) turn(direction); };
   try {
     await fontsReady();
     await document.fonts.ready;
@@ -293,6 +293,7 @@ async function show(ch, at = {}) {
   const old = r.urls;
   setTimeout(() => old.forEach(URL.revokeObjectURL), 600);    // the turning page may still show them
   r.urls = urls;
+  const came = r.ch;
   r.ch = ch;
   halt();
   r.view.scrollLeft = 0;
@@ -300,6 +301,7 @@ async function show(ch, at = {}) {
   paintHighlights();
   r.step = setColumns(r.flow);
   r.pages = countPages(r.flow);
+  fitTotal(ch, came);
   r.text = data.text;
   r.stale = true;
   r.spare?.remove();
@@ -455,6 +457,23 @@ function firstOffset() {
 }
 
 // ---- page numbers ----
+// A part's page count is only a guess until it is laid out. Put in the real number and take the difference
+// from a part not yet visited, so the total stays the same and the numbers do not repeat or skip.
+function fitTotal(ch, came) {
+  const est = r.est;
+  if (!est) return;
+  const seen = est.seen ||= new Set();
+  let extra = r.pages - est[ch];
+  est[ch] = r.pages;
+  seen.add(ch);
+  const step = came === ch + 1 ? -1 : 1;          // going back a part: adjust the parts before it
+  for (let i = ch + step; extra && i >= 0 && i < est.length; i += step) {
+    if (seen.has(i)) continue;
+    const take = Math.min(extra, est[i] - 1);
+    est[i] -= take;
+    extra -= take;
+  }
+}
 function numbers() {
   let before = 0, total = 0;
   r.book.lengths.forEach((length, i) => {
@@ -664,6 +683,9 @@ function tap(e) {
   if (link?.dataset.file) return follow(link);
   const img = e.target.closest('img');
   if (img) return zoom(img.src, 'Book image');
+  const marked = e.target.closest('mark');
+  const hit = marked && r.notes.find(n => n.id === marked.dataset.id);
+  if (hit) return highlightMenu(hit);
   const x = e.clientX / innerWidth;
   const side = settings.zones === 'left' ? -1 : 1;
   if (x < .2) return turn(-side);
@@ -712,13 +734,39 @@ function paintHighlights() {
       range.setStart(node, from);
       range.setEnd(node, to);
       mark.style.background = note.color;
+      mark.dataset.id = note.id;
       range.surroundContents(mark);
     }
   }
 }
 
+// The words between two positions on the shown page, with a space wherever a new paragraph starts.
+function preview(from, to) {
+  const flow = r.root.querySelector('.view:not(.ghost) .flow'), walk = document.createTreeWalker(flow, NodeFilter.SHOW_TEXT);
+  let at = 0, out = '', last = null, node;
+  while ((node = walk.nextNode()) && at < to) {
+    const end = at + node.data.length;
+    if (end > from) {
+      const block = node.parentElement.closest('p,h1,h2,h3,h4,h5,h6,li,div,blockquote,td,pre,dt,dd');
+      if (last && block !== last) out += ' ';
+      last = block;
+      out += node.data.slice(Math.max(0, from - at), to - at);
+    }
+    at = end;
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
+
+// The first words of a page, for a bookmark: cut between words, never inside one.
+function opening(from) {
+  const text = preview(from, from + 140);
+  if (text.length <= 100) return text;
+  const cut = text.lastIndexOf(' ', 100);
+  return text.slice(0, cut > 40 ? cut : 100) + '…';
+}
+
 function highlight(start, end, writing = false) {
-  const note = { id: uid(), bookId: r.book.id, type: 'highlight', ch: r.ch, start, end, text: r.text.slice(start, end), color: HIGHLIGHTS[0], note: '', date: today() };
+  const note = { id: uid(), bookId: r.book.id, type: 'highlight', ch: r.ch, start, end, text: preview(start, end) || r.text.slice(start, end), color: HIGHLIGHTS[0], note: '', date: today() };
   const node = sheet(`<h2>Highlight</h2><p class="quote">${esc(note.text)}</p>
     <div class="swatches">${HIGHLIGHTS.map((c, i) => `<button data-act="color" data-c="${c}" style="background:${c}" class="${i ? '' : 'active'}" aria-label="Colour ${i + 1}"></button>`).join('')}</div>
     <label>Note<textarea rows="3" placeholder="Write a note…"></textarea></label>
@@ -730,15 +778,43 @@ function highlight(start, end, writing = false) {
     async save() {
       note.note = $('textarea', node).value.trim();
       const me = r;
+      // Highlighting exactly the same words again replaces the old one, so none hides beneath.
+      const same = me.notes.filter(n => n.type === 'highlight' && n.ch === note.ch && n.start === note.start && n.end === note.end);
+      note.note ||= same.find(n => n.note)?.note || '';
       await db.put('notes', note);
+      for (const old of same) await db.del('notes', old.id);
       window.getSelection().removeAllRanges();
       await back();
       if (r !== me) return;
+      r.notes = r.notes.filter(n => !same.includes(n));
       r.notes.push(note);
       show(r.ch, { off: r.off });
     },
   });
   if (writing) $('textarea', node).focus();
+}
+
+// Shown when a highlighted word is tapped: change its colour, or remove it.
+function highlightMenu(note) {
+  const me = r;
+  const redraw = () => { if (r === me) show(r.ch, { off: r.off }); };
+  const node = sheet(`<h2>Highlight</h2><p class="quote">${esc(note.text)}</p>${note.note ? `<p class="sm">Note: ${esc(note.note)}</p>` : ''}
+    <div class="swatches">${HIGHLIGHTS.map((c, i) => `<button data-act="color" data-c="${c}" style="background:${c}" class="${c === note.color ? 'active' : ''}" aria-label="Colour ${i + 1}"></button>`).join('')}</div>
+    <button class="btn red" data-act="remove">${note.note ? 'Remove highlight and note' : 'Remove highlight'}</button>`, {
+    async color(button) {
+      note.color = button.dataset.c;
+      await db.put('notes', note);
+      node.querySelectorAll('.swatches button').forEach(b => b.classList.toggle('active', b === button));
+      redraw();
+    },
+    async remove() {
+      await db.del('notes', note.id);
+      await back();
+      if (r !== me) return;
+      r.notes = r.notes.filter(n => n !== note);
+      redraw();
+    },
+  });
 }
 
 // ---- panels ----
@@ -805,7 +881,7 @@ function search() {
 
 function notes(tab = 'bookmark') {
   const node = panel('Bookmarks and notes', `<div class="tabs"><button data-act="tab" data-t="bookmark">Bookmarks</button><button data-act="tab" data-t="highlight">Highlights</button><button data-act="tab" data-t="word">Words</button></div><div class="list"></div>`);
-  const chapterName = ch => [...r.book.toc].reverse().find(t => t.ch <= ch)?.title || '';
+  const chapterName = ch => ([...r.book.toc].reverse().find(t => t.ch <= ch)?.title || '').replace(/^\s*(\d+)\s*$/, 'Chapter $1');
   const card = n => `<div class="card note" style="--mark:${esc(n.color || 'var(--line)')}"><button class="row text" data-act="go" data-id="${n.id}">${n.name ? `<b>${esc(n.name)}</b><br>` : ''}<span class="quote">${esc(n.text)}</span>${n.note ? `<small>Note: ${esc(n.note)}</small>` : ''}<small>${esc([chapterName(n.ch), n.date].filter(Boolean).join(' · '))}</small>${tab === 'bookmark' ? '' : ''}</button>
     <div class="tools"><button class="ib flat" data-act="remove" data-id="${n.id}" aria-label="Delete">${icon('close')}</button>${tab === 'bookmark' ? `<button class="ib flat" data-act="rename" data-id="${n.id}" aria-label="Rename">${icon('pen')}</button>` : ''}</div></div>`;
   const draw = async () => {
@@ -813,7 +889,7 @@ function notes(tab = 'bookmark') {
     if (tab === 'word') {                           // words are saved from the translation sheet
       const words = (await db.notesOf(r.book.id)).filter(n => n.type === 'word');
       if (tab !== 'word') return;
-      $('.list', node).innerHTML = words.map(w => `<div class="card between"><span class="title">${esc(w.text)}</span><span class="ta sm2">${esc(w.ta)}</span></div>`).join('') || '<p class="sm">Select a word, tap Translate, then save it.</p>';
+      $('.list', node).innerHTML = words.map(w => `<div class="card between"><span class="grow"><span class="title">${esc(w.text)}</span><span class="ta sm2">${esc(w.ta)}</span></span><button class="ib flat" data-act="dropword" data-id="${w.id}" aria-label="Delete">${icon('close')}</button></div>`).join('') || '<p class="sm">Select a word, tap Translate, then save it.</p>';
       return;
     }
     const items = r.notes.filter(n => n.type === tab).sort((a, b) => a.ch - b.ch || a.start - b.start);
@@ -840,6 +916,7 @@ function notes(tab = 'bookmark') {
         async save() { n.name = $('input', s).value.trim(); await db.put('notes', n); back(); draw(); },
       });
     },
+    async dropword(b) { await db.del('notes', b.dataset.id); draw(); },
     export() { share(quotes()); },
     file() { saveFile(`${r.book.title} quotes`, quotes()); },
   });
@@ -885,7 +962,7 @@ export async function readingSettings(changed) {
       <div class="line"><span class="label">Orientation</span>${seg('orient', [['auto', 'Auto', 'rotate'], ['portrait', '', 'portrait', 'Portrait'], ['landscape', '', 'landscape', 'Landscape']])}</div>
       ${toggle('hyphen', 'Word breaking (hyphens)', 'auto', 'manual')}${toggle('clean', 'Text and nothing more', 'on', 'off')}`,
     controls: () => `<b>Page turn</b><div class="grid3">${[['slide', 'Shift'], ['overlay', 'Overlay'], ['withdraw', 'Withdraw'], ['vertical', 'Vertical'], ['scroll', 'Scrolling'], ['none', 'None']].map(([v, l]) => `<button class="chip ${active('anim', v)}" data-act="set" data-k="anim" data-v="${v}">${l}</button>`).join('')}</div>
-      <div class="line"><span class="label">Edge taps</span>${seg('zones', [['left', '← Next'], ['normal', 'Next →']])}<button class="ib" data-act="zones" aria-label="Show tap zones">${icon('touch')}</button></div>
+      <div class="line"><span class="label">Edge taps</span>${seg('zones', [['left', 'Left = next'], ['normal', 'Right = next']])}<button class="ib" data-act="zones" aria-label="Show tap zones">${icon('touch')}</button></div>
       ${toggle('volume', 'Volume buttons turn pages', 'on', 'off')}`,
   };
   const node = sheet(`<div class="tabs">${[['text', 'Text', 'text'], ['layout', 'Layout', 'layout'], ['controls', 'Controls', 'touch']].map(([id, label, pic]) => `<button data-act="pane" data-t="${id}">${icon(pic)}<span>${label}</span></button>`).join('')}</div><div class="pane"></div>`);
@@ -973,7 +1050,7 @@ const actions = {
       await db.del('notes', existing.id);
       me.notes = me.notes.filter(n => n !== existing);
     } else {
-      const note = { id: uid(), bookId: r.book.id, type: 'bookmark', ch: r.ch, start: r.off, text: r.text.slice(r.off, r.off + 120).trim() || 'Picture', date: today() };
+      const note = { id: uid(), bookId: r.book.id, type: 'bookmark', ch: r.ch, start: r.off, text: opening(r.off) || 'Picture', date: today() };
       await db.put('notes', note);
       me.notes.push(note);
     }

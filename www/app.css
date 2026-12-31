@@ -1,5 +1,11 @@
 @font-face{font-family:Lora;font-weight:400;font-display:swap;src:url(vendor/fonts/lora-latin-400-normal.woff2)}
 @font-face{font-family:Lora;font-weight:700;font-display:swap;src:url(vendor/fonts/lora-latin-700-normal.woff2)}
+@font-face{font-family:'Droid Serif';font-weight:400;font-display:swap;src:url(vendor/fonts/droid-serif-400.woff2)}
+@font-face{font-family:'Droid Serif';font-weight:700;font-display:swap;src:url(vendor/fonts/droid-serif-700.woff2)}
+@font-face{font-family:'Open Sans';font-weight:400;font-display:swap;src:url(vendor/fonts/open-sans-latin-400-normal.woff2);unicode-range:U+0-FF,U+131,U+152-153,U+2BB-2BC,U+2C6,U+2DA,U+2DC,U+304,U+308,U+329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'Open Sans';font-weight:400;font-display:swap;src:url(vendor/fonts/open-sans-latin-ext-400-normal.woff2);unicode-range:U+100-2BA,U+2BD-2C5,U+2C7-2CC,U+2CE-2D7,U+2DD-2FF,U+304,U+308,U+329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:'Open Sans';font-weight:700;font-display:swap;src:url(vendor/fonts/open-sans-latin-700-normal.woff2);unicode-range:U+0-FF,U+131,U+152-153,U+2BB-2BC,U+2C6,U+2DA,U+2DC,U+304,U+308,U+329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'Open Sans';font-weight:700;font-display:swap;src:url(vendor/fonts/open-sans-latin-ext-700-normal.woff2);unicode-range:U+100-2BA,U+2BD-2C5,U+2C7-2CC,U+2CE-2D7,U+2DD-2FF,U+304,U+308,U+329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
 @font-face{font-family:Merriweather;font-weight:400;font-display:swap;src:url(vendor/fonts/merriweather-latin-400-normal.woff2)}
 @font-face{font-family:Merriweather;font-weight:700;font-display:swap;src:url(vendor/fonts/merriweather-latin-700-normal.woff2)}
 @font-face{font-family:Inter;font-weight:400;font-display:swap;src:url(vendor/fonts/inter-latin-400-normal.woff2)}
@@ -164,3 +170,55 @@ label.btn{display:flex;flex-direction:row;align-items:center;justify-content:cen
 .reader .loading .spinner{width:18px;height:18px;border-width:2px;margin:0}
 /* no falling snow behind a book or another full screen: it would keep the phone busy */
 body:has(.screen) .snow{display:none}
+
+/* settings tabs: the picture sits above the word, so long Tamil and Sinhala names fit */
+.prefs .tabs button{flex:1;min-width:0;flex-direction:column;gap:2px;padding:4px 2px;line-height:1.25;overflow-wrap:anywhere}
+/* phone turned sideways: a shorter menu, and settings at the side so the page stays visible */
+@media (orientation:landscape) and (max-height:500px){
+  .top{padding-top:calc(2px + env(safe-area-inset-top));padding-bottom:2px}
+  .chrome .bottom{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);column-gap:16px;padding-top:6px}
+  .bottom>*{grid-column:1/-1}
+  .bottom>.between:nth-of-type(2){grid-column:1}
+  .bottom>nav{grid-column:2}
+  .bottom>.backjump{grid-row:auto;justify-self:center}
+  .bottom nav button{min-height:44px}
+  .scrim.clear{align-items:stretch;justify-content:flex-end}
+  .scrim.clear .sheet.prefs{width:min(380px,58vw);max-height:none;height:100%;margin:0;border-radius:20px 0 0 20px;box-shadow:0 0 18px #0003}
+}
+.prefs .tabs button{font-size:12px}
+.empty>.icon{display:block;width:48px;height:48px;margin:0 auto 12px;color:var(--soft)}
+
+/* easier to read and to touch */
+.tabbar span,.bottom nav span,.selbar button{font-size:12px}
+input[type=range]{height:44px}
+.status button{position:relative}.status button::after{content:'';position:absolute;inset:-8px 0 -4px}
+[data-act=selectall],[data-act=fit]{min-width:44px}
+/* a shorter library top, so the books are closer */
+.greet{padding:8px 12px}.greet h2,.greet p{margin:0}.greet .link{min-height:36px}
+.card.recent{padding:8px}.card.recent .cover.big{width:52px;height:76px}.card.recent .title.big{font-size:18px}
+.tiles{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.tile .cover.blank+.title{display:none}
+.tile .cover.blank b{font-size:11px;left:6px;right:4px;bottom:6px}
+.bookrow .cover.blank b,.sheet .cover.blank b{inset:0;display:flex;align-items:center;justify-content:center;font-size:22px}
+.tile .cover,.bookrow .cover{box-shadow:0 0 0 1px var(--line)}
+/* lists and forms */
+[data-act=by].active::after{content:'✓';margin-left:auto}
+.words .word .grow{min-width:0}.words .word small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.words .word .ta{max-width:45%}
+.tools{gap:8px;margin-bottom:12px}
+.check{font-size:20px}
+.body.center>label{width:100%;text-align:left}.body.center>.btn{width:100%;box-sizing:border-box;flex:none}
+/* "Select" sits beside the heading, clear of the + button */
+.between:has(>[data-act=select]){justify-content:flex-start;gap:16px}
+.list .chips{margin-bottom:12px}
+.words .word .ta{max-width:55%}
+
+/* notes, highlights and words */
+.list>.card+.card{margin-top:10px}
+.card.note{position:relative;overflow:hidden;border-left:1px solid var(--line);padding-left:16px}
+.card.note::before{content:'';position:absolute;left:0;top:0;bottom:0;width:5px;background:var(--mark)}
+.list>.card.between{gap:12px;align-items:center}.list>.card.between>.grow{min-width:0;overflow-wrap:anywhere}
+.flow mark{cursor:pointer}
+
+.group{margin-top:10px;padding-top:14px;border-top:1px solid var(--line)}
+.advanced summary{min-height:44px;display:flex;align-items:center;gap:6px;color:var(--soft)}.advanced summary::before{content:'▸'}.advanced[open] summary::before{content:'▾'}.advanced label{display:block;margin-top:4px}
+.words .word small{white-space:normal;overflow-wrap:anywhere}

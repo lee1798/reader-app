@@ -38,7 +38,7 @@ export function browse(onPick, { pickFolder = false } = {}) {
       <div class="body"><div class="chips">${places.map((p, i) => `<button class="chip ${p.path === home ? 'active' : ''}" data-act="place" data-i="${i}">${esc(p.name)}</button>`).join('')}</div>
       ${pickFolder ? '' : `<div class="chips">${['epub', 'pdf', 'txt', 'html'].map(t => `<button class="chip ${types.has(t) ? 'active' : ''}" data-act="type" data-t="${t}">${t.toUpperCase()}</button>`).join('')}</div>`}
       <small>${esc(path)}</small>
-      ${items.map((f, i) => `<button class="row" data-act="item" data-i="${i}">${f.dir ? '<span class="check">▸</span>' : `<span class="check">${picked.has(f.path) ? '✓' : '▫'}</span>`}<span class="grow">${esc(f.name)}${f.dir ? '' : `<small>${(f.size / 1048576).toFixed(1)} MB</small>`}</span></button>`).join('') || '<p class="sm">Nothing to show here.</p>'}
+      ${items.map((f, i) => `<button class="row" data-act="item" data-i="${i}">${f.dir ? '<span class="check">▸</span>' : `<span class="check">${picked.has(f.path) ? '☑' : '☐'}</span>`}<span class="grow">${esc(f.name)}${f.dir ? '' : `<small>${(f.size / 1048576).toFixed(1)} MB</small>`}</span></button>`).join('') || `<p class="sm">${pickFolder ? 'No folders inside. You can use this one.' : 'Nothing to show here.'}</p>`}
       </div><div class="pickbar">${pickFolder ? '<button class="btn pri" data-act="done">Use this folder</button>'
         : `<button class="btn" data-act="all">Select all</button><button class="btn pri" data-act="done" ${picked.size ? '' : 'disabled'}>Import ${picked.size}</button>`}</div>`;
   }
@@ -89,8 +89,9 @@ export async function scan(onPick) {
   if (stopped) return;
   const chosen = new Set(books.map((_, i) => i));
   const draw = () => {
+    $('.head h1', node).textContent = 'Scan results';
     $('.body', node).innerHTML = `<p>${books.length} books and ${fonts.length} fonts found</p>
-      ${books.map((f, i) => `<button class="row" data-act="toggle" data-i="${i}"><span class="check">${chosen.has(i) ? '✓' : '▫'}</span><span class="grow">${esc(f.name)}<small>${esc(f.path)}</small></span></button>`).join('')}
+      ${books.map((f, i) => `<button class="row" data-act="toggle" data-i="${i}"><span class="check">${chosen.has(i) ? '☑' : '☐'}</span><span class="grow">${esc(f.name)}<small>${esc(f.path.replace('/storage/emulated/0', 'Phone').replace(/\/[^/]*$/, ''))}</small></span></button>`).join('')}
       ${fonts.length ? '<button class="btn" data-act="fonts">Add the fonts</button>' : ''}
       <button class="btn pri" data-act="done" ${chosen.size ? '' : 'disabled'}>Import ${chosen.size} books</button>`;
   };
@@ -121,15 +122,16 @@ export async function syncShelf(shelf, importOne) {
   let added = 0;
   for (const f of list(shelf.folder)) {
     if (f.dir || !BOOKS.includes(ext(f.name)) || shelf.seen[f.path] === f.size) continue;
-    let full = false;
+    let later = false;                                   // true: try this file again next time
     try {
-      const { id } = await importOne(await readFile(f));
+      const file = await readFile(f).catch(error => { later = true; throw error; });
+      const { id } = await importOne(file);
       if (!shelf.books.includes(id)) { shelf.books.push(id); added++; }
     } catch (error) {
-      full = error.name === 'QuotaExceededError';        // try again when there is space
+      later ||= error instanceof DOMException;           // storage trouble, not a bad file
       console.warn(f.name, error.message);
     }
-    if (!full) shelf.seen[f.path] = f.size;
+    if (!later) shelf.seen[f.path] = f.size;
     if (!await db.get('shelves', shelf.id)) break;       // the shelf was deleted meanwhile
     await db.put('shelves', shelf);
   }

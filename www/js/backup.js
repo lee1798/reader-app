@@ -17,12 +17,16 @@ export async function backupText() {
 }
 
 // Gives a newly imported book the place it had when the backup was made.
+// Call the returned function once the book is saved; until then the place is kept.
 export function restored(book) {
-  const list = waiting(), found = list[book.id];
+  const found = waiting()[book.id];
   if (!found) return;
   Object.assign(book, found);
-  delete list[book.id];
-  localStorage.setItem('liboo-restore', JSON.stringify(list));
+  return () => {
+    const list = waiting();
+    delete list[book.id];
+    localStorage.setItem('liboo-restore', JSON.stringify(list));
+  };
 }
 
 // A backup is a file anyone could edit, so only values of the expected shape are accepted.

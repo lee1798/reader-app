@@ -1,7 +1,7 @@
 // PDF books: one page at a time, drawn on a canvas, with pinch zoom from 1x to 5x.
 // A see-through text layer over the page lets you select words to translate, copy or highlight.
 import * as db from './db.js';
-import { $, el, esc, on, screen, sheet, back, toast, settings, native, icon, uid, today, report, friendly, note } from './util.js';
+import { $, el, esc, on, screen, sheet, back, toast, settings, native, icon, uid, today, report, friendly, note, onTop } from './util.js';
 import { translate } from './translate.js';
 
 const COLORS = ['#f9b4cc', '#e2c3f0', '#ffd9a8', '#cbe8d6', '#c2d9f5'];
@@ -49,16 +49,17 @@ export async function openPdf(book, onExit) {
   let doc, number = (book.pos.page || 0) + 1, zoom = 1, task, closed = false;
   const notes = await db.notesOf(book.id);
   let marks = notes.filter(n => n.type === 'bookmark'), highlights = notes.filter(n => n.type === 'highlight' && n.rects);
-  let drawing = 0, picked = null;
+  let drawing = 0, picked = null, drawnWidth = 0, resizing;
   const listeners = new AbortController();
   const root = screen(`
     <div class="pdfhead"><button class="ib" data-act="exit" aria-label="Back">${icon('back')}</button><h1 class="grow title">${esc(book.title)}</h1><button class="ib" data-act="find" aria-label="Search">${icon('search')}</button><button class="ib" data-act="marks" aria-label="Bookmarks">${icon('contents')}</button><button class="ib" data-act="mark" aria-label="Bookmark">${icon('bookmark')}</button></div>
     <div class="pdfbox"><div class="pdfpage"><canvas aria-label="PDF page"></canvas><div class="paint"></div><div class="textLayer"></div></div></div>
-    <div class="selbar" hidden><button data-act="sel-translate">Translate</button><button data-act="sel-copy">Copy</button><button data-act="sel-highlight">Highlight</button></div>
+    <div class="selbar" hidden><button data-act="sel-translate">${icon('translate')}Translate</button><button data-act="sel-copy">${icon('copy')}Copy</button><button data-act="sel-highlight">${icon('pen')}Highlight</button></div>
     <div class="pdffoot"><input type="range" min="1" value="1" aria-label="Go to page">
       <div class="between"><button class="ib" data-act="prev" aria-label="Previous page">«</button><b class="counter">Opening…</b><button class="link" data-act="fit">Fit</button><button class="ib" data-act="next" aria-label="Next page">»</button></div></div>`,
     () => {
       closed = true;
+      clearTimeout(resizing);
       localStorage.removeItem('liboo-open');
       listeners.abort();
       task?.cancel();
@@ -89,7 +90,8 @@ export async function openPdf(book, onExit) {
     const mine = ++drawing;
     const page = await doc.getPage(number);
     if (closed) return;
-    const fit = box.clientWidth / page.getViewport({ scale: 1 }).width;
+    drawnWidth = box.clientWidth;
+    const fit = drawnWidth / page.getViewport({ scale: 1 }).width;
     const css = page.getViewport({ scale: fit * zoom });
     // Cap the picture size so deep zoom does not run the phone out of memory.
     const sharp = Math.min(devicePixelRatio, Math.sqrt(8e6 / (css.width * css.height)));
@@ -214,12 +216,48 @@ export async function openPdf(book, onExit) {
     });
   }
 
+  // Shown when a highlighted part is tapped: change its colour, or remove it.
+  function highlightMenu(h) {
+    const node = sheet(`<h2>Highlight</h2><p class="quote">${esc(h.text)}</p>
+      <div class="swatches">${COLORS.map((c, i) => `<button data-act="color" data-c="${c}" style="background:${c}" class="${c === h.color ? 'active' : ''}" aria-label="Colour ${i + 1}"></button>`).join('')}</div>
+      <button class="btn red" data-act="remove">Remove highlight</button>`, {
+      async color(button) {
+        h.color = button.dataset.c;
+        await db.put('notes', h);
+        node.querySelectorAll('.swatches button').forEach(b => b.classList.toggle('active', b === button));
+        paintHighlights();
+      },
+      async remove() {
+        await db.del('notes', h.id);
+        highlights = highlights.filter(x => x !== h);
+        paintHighlights();
+        back();
+      },
+    });
+  }
+  sheetPage.addEventListener('click', e => {
+    if (!window.getSelection().isCollapsed) return;
+    const page = sheetPage.getBoundingClientRect(), x = (e.clientX - page.left) / page.width, y = (e.clientY - page.top) / page.height;
+    const hit = highlights.findLast(h => h.page === number && h.rects.some(([l, t, w, height]) => x >= l && x <= l + w && y >= t && y <= t + height));
+    if (hit) highlightMenu(hit);
+  });
+
   on(root, {
     'sel-translate': () => { const at = picked; if (!at) return; translate(at.text, book, () => highlight(at)); },
     'sel-copy': () => picked && navigator.clipboard.writeText(picked.text).then(() => toast('Copied.'), () => toast('Could not copy.')),
     'sel-highlight': () => picked && highlight(picked),
     exit: back, prev: () => go(number - 1), next: () => go(number + 1), fit: () => { zoom = 1; draw(); }, mark, marks: list, find });
   range.onchange = () => go(Number(range.value));
+
+  // Draw the page again when the phone is turned, so it fills the new width.
+  addEventListener('resize', () => {
+    clearTimeout(resizing);
+    resizing = setTimeout(() => {
+      if (closed || !box.clientWidth || box.clientWidth === drawnWidth) return;
+      box.scrollTo(0, 0);
+      draw();
+    }, 200);
+  }, { signal: listeners.signal });
 
   // One finger swipes between pages (or moves around when zoomed); two fingers zoom.
   let start = null, pinch = null;
@@ -252,7 +290,7 @@ export async function openPdf(book, onExit) {
 
   native('setVolumeKeys', settings.volume === 'on');
   native('setOrientation', settings.orient);
-  window.libooKey = direction => go(number + direction);
+  window.libooKey = direction => { if (onTop(root)) go(number + direction); };
   book.lastRead = Date.now();
   try {
     const blob = await db.get('images', `${book.id}/file`);

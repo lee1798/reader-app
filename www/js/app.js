@@ -17,15 +17,17 @@ const shareBook = book => { if (!window.LibooNative.shareFile(book.path)) toast(
 const state = { tab: 'library', view: 'books', sort: 'lastRead', selected: null, query: '', covers: new Map() };
 const SORTS = { lastRead: 'Last read', added: 'Date added', title: 'Title, A to Z', author: 'Author, A to Z', percent: 'Reading progress', size: 'File size' };
 
+const TINTS = ['#7b2d8e', '#1f5c73', '#8a3b4f', '#3f6b45', '#8a5a1f', '#44498c'];
+const tint = title => TINTS[[...title].reduce((sum, c) => (sum * 31 + c.codePointAt(0)) >>> 0, 7) % TINTS.length];
 async function cover(book, size = '') {
   if (book.cover && !state.covers.has(book.id)) {
     const blob = await db.get('images', `${book.id}/${book.cover}`);
     state.covers.set(book.id, blob ? URL.createObjectURL(blob) : null);
   }
   const url = state.covers.get(book.id);
-  return url ? `<img class="cover ${size}" src="${url}" alt="">` : `<span class="cover blank ${size}" style="background:${book.color}">${size ? `<b>${esc(book.title)}</b>` : ''}</span>`;
+  return url ? `<img class="cover ${size}" src="${url}" alt="">` : `<span class="cover blank ${size}" style="background:${tint(book.title)}"><b>${esc(size ? book.title : [...book.title.trim()][0] || '')}</b></span>`;
 }
-const bar = book => `<span class="bar"><i style="width:${book.percent}%"></i></span>`;
+const bar = book => `<span class="bar"><i style="width:${book.finished ? 100 : book.percent}%"></i></span>`;
 
 async function bookRow(book) {
   const picked = state.selected?.has(book.id);
@@ -46,13 +48,13 @@ async function libraryPage() {
   }
   const last = [...books].filter(b => b.lastRead).sort((a, b) => b.lastRead - a.lastRead)[0];
   const rows = await Promise.all(books.map(bookRow));
-  const recent = books.filter(b => b.lastRead && b !== last).sort((a, b) => b.lastRead - a.lastRead).slice(0, 3);
+  const recent = books.filter(b => b.lastRead && (b.percent > 0 || b.finished) && b !== last).sort((a, b) => b.lastRead - a.lastRead).slice(0, 4);
   const tiles = await Promise.all(recent.map(async b => `<button class="tile" data-act="open" data-id="${b.id}">${await cover(b, 'tilecover')}<span class="title">${esc(b.title)}</span>${bar(b)}</button>`));
   return `${state.selected
     ? `<div class="between"><button class="ib" data-act="unselect" aria-label="Stop selecting">${icon('close')}</button><h1>${state.selected.size} selected</h1><button class="link" data-act="selectall">All</button></div>`
     : `<div class="between"><h1>Library</h1><span class="chips"><button class="ib" data-act="sort" aria-label="Sort">${icon('sort')}</button><button class="ib" data-act="find" aria-label="Search">${icon('search')}</button></span></div>${viewChips()}`}
     ${state.selected ? '' : greeting()}
-    ${!state.selected && last ? `<button class="card row recent" data-act="open" data-id="${last.id}">${await cover(last, 'big')}<span class="grow"><small>CONTINUE READING</small><span class="title big">${esc(last.title)}</span><small>${esc(last.author)}</small>${bar(last)}<small>${last.percent}%</small></span></button>` : ''}
+    ${!state.selected && last ? `<button class="card row recent" data-act="open" data-id="${last.id}">${await cover(last, 'big')}<span class="grow"><small>CONTINUE READING</small><span class="title big">${esc(last.title)}</span><small>${esc(last.author)}</small>${bar(last)}<small>${last.finished ? 'Finished' : last.percent + '%'}</small></span></button>` : ''}
     ${!state.selected && tiles.length ? `<b>Recently read</b><div class="tiles">${tiles.join('')}</div>` : ''}
     ${books.length ? `<div class="between"><b>All books · ${books.length}</b>${state.selected ? '' : '<button class="link" data-act="select">Select</button>'}</div>${rows.join('')}`
       : '<div class="empty"><h2>No books yet</h2><p>Add an EPUB, PDF, TXT or HTML file from your phone.</p><button class="btn pri" data-act="add">Add a book</button></div>'}
@@ -62,7 +64,7 @@ const viewChips = () => `<div class="chips">${['books', 'shelves'].map(v => `<bu
 
 async function cardsPage() {
   const words = (await db.all('notes')).filter(n => n.type === 'word');
-  return `<div class="between"><h1>Cards</h1>${words.length ? '<button class="chip active" data-act="practise">Practise</button>' : ''}</div><p class="sm">${words.length} saved words</p>
+  return `<div class="between"><h1>Cards</h1>${words.length ? '<button class="chip active" data-act="practise">Practise</button>' : ''}</div><p class="sm">${words.length} saved ${words.length === 1 ? 'word' : 'words'}</p>
     ${words.length ? `<div class="card words">${words.map(w => `<div class="between word"><span class="grow"><span class="title">${esc(w.text)}</span><small>${esc(w.bookTitle)}</small></span><span class="ta sm2">${esc(w.ta)}</span><button class="ib flat" data-act="dropword" data-id="${w.id}" aria-label="Delete ${esc(w.text)}">${icon('close')}</button></div>`).join('')}</div>`
       : '<div class="empty"><h2>No words yet</h2><p>Select a word while reading, tap Translate, then save it here.</p></div>'}`;
 }
@@ -85,15 +87,18 @@ async function practise() {
 
 function accountPage() {
   return `<h1>Account</h1><div class="card row"><span class="avatar">${icon('account')}</span><span><b>Using Liboo without an account</b><small>Your books and words stay on this phone.</small></span></div>
-    <label>Gemini API key (for translation)<input class="field" type="password" data-setting="key" value="${esc(settings.key)}" autocomplete="off"></label>
-    <label>Gemini model<input class="field" data-setting="model" value="${esc(settings.model)}" autocomplete="off"></label>
+    <h2 class="group">Translation</h2>
+    <label>Gemini API key<input class="field" type="password" data-setting="key" value="${esc(settings.key)}" autocomplete="off"></label>
     <p class="sm">The key is saved only on this phone. Text you translate and pages you scan are sent to Google.</p>
+    <details class="advanced"><summary>Advanced</summary><label>Gemini model<input class="field" data-setting="model" value="${esc(settings.model)}" autocomplete="off"></label></details>
+    <h2 class="group">Reading</h2>
     <button class="btn" data-act="look">Reading settings</button>
     <b>App language</b><div class="chips">${[['en', 'English'], ['ta', 'தமிழ்'], ['si', 'සිංහල']].map(([v, l]) => `<button class="chip ${settings.lang === v ? 'active' : ''}" data-act="lang" data-v="${v}">${l}</button>`).join('')}</div>
-    <b>Your data</b><p class="sm">Save a copy of your reading places, bookmarks, highlights and words. Keep it safe: deleting the app deletes them.</p>
+    <h2 class="group">Your data</h2><p class="sm">Save a copy of your reading places, bookmarks, highlights and words. Keep it safe: deleting the app deletes them.</p>
     <button class="btn pri" data-act="backup">Save a backup</button>
     <label class="btn">Restore a backup<input type="file" id="restore" accept=".txt,.json,text/plain" hidden></label>
     ${localStorage.getItem('liboo-errors') ? '<button class="btn" data-act="errors">Copy the error report</button>' : ''}
+    <h2 class="group">Extras</h2>
     <button class="btn" data-act="cat">Pet the cat</button>
     <button class="btn" data-act="snow">Holiday snow: ${settings.snow === 'off' ? 'Off' : 'On'}</button>`;
 }
@@ -148,7 +153,7 @@ async function importAll(items, load = async f => f) {
         $('p', busy).textContent = stage === 'copy' ? `${label} (copying ${Math.round(n / total * 100)}%)`
           : total ? `${label} (${Math.round(n / total * 95)}%)` : `${label} (saving…)`;
       });
-      results.push([item.name, done.duplicate ? 'Already in your library' : `Added in ${done.took.copy + done.took.text + done.took.file} s (copying ${done.took.copy} s, text ${done.took.text} s, saving ${done.took.file} s)`]);
+      results.push([item.name, done.duplicate ? 'Already in your library' : 'Added']);
     } catch (error) {
       console.error(error);
       const unclear = ['TypeError', 'RangeError', 'SyntaxError'].includes(error.name) || !error.message;
@@ -168,8 +173,15 @@ $('#file').addEventListener('change', e => {
 
 const importPicked = files => importAll(files, readFile);
 
+addEventListener('liboo-addkey', async () => {
+  state.tab = 'account';
+  state.selected = null;
+  await render();
+  $('[data-setting=key]')?.focus();
+});
+
 function confirmDelete(ids) {
-  sheet(`<h2>Delete ${ids.length === 1 ? 'this book' : ids.length + ' books'}?</h2><p>Its bookmarks and highlights go too. The original file on your phone stays.</p><button class="btn pri" data-act="yes">Delete</button>`, {
+  sheet(`<h2>Delete ${ids.length === 1 ? 'this book' : ids.length + ' books'}?</h2><p>Its bookmarks and highlights go too. Saved words stay in Cards. The original file on your phone stays.</p><button class="btn red" data-act="yes">Delete</button>`, {
     async yes() {
       for (const id of ids) await db.deleteBook(id);
       state.selected = null;

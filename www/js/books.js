@@ -306,10 +306,11 @@ async function importOne(file, progress, copied) {
     const textDone = book.textDone || Date.now();
     delete book.textDone;
     book.took = { copy: copied, text: Math.round((textDone - started) / 1000), file: Math.round((Date.now() - textDone) / 1000) };
-    restored(book);                    // reading place from a backup, if there is one
+    const used = restored(book);       // reading place from a backup, if there is one
     await db.put('books', book);       // written last, so a failed import never shows up
+    used?.();
   } catch (error) {
-    await db.deleteBook(id);
+    await db.discard(id);             // highlights and shelves restored from a backup stay
     throw error;
   }
   note(`Imported ${(file.size / 1048576).toFixed(0)} MB: copying ${copied} s, text ${book.took.text} s, saving the file ${book.took.file} s`);
