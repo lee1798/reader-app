@@ -94,10 +94,16 @@ export function toast(message) {
   setTimeout(() => node.remove(), 3000);
 }
 
-const defaults = { theme: 'rose', font: 'serif', size: 18, lang: 'en', autobright: 'on', volume: 'on', orient: 'auto', zones: 'normal', hyphen: 'auto', clean: 'off', line: 1.6, margin: 22, align: 'left', anim: 'slide', bright: 100, key: '', model: 'gemini-3.5-flash-lite' };
+const defaults = { theme: 'rose', oldbook: 'off', font: 'classic', size: 18, lang: 'en', autobright: 'on', volume: 'on', orient: 'auto', zones: 'normal', hyphen: 'auto', bookstyle: 'off', wishes: 'on', clean: 'off', line: 1.6, margin: 22, align: 'left', anim: 'slide', bright: 100, key: '', model: 'gemini-3.5-flash-lite' };
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem('liboo-settings') || '{}'); } catch {}
 export const settings = { ...defaults, ...saved };
+if (settings.lang !== 'ta') settings.lang = 'en';      // Sinhala was removed from the list
+// Lora, Inter and Mukta Malar were removed from the font list; Old book, Mint and Night blue from the theme row.
+if (['serif', 'sans', 'mukta'].includes(settings.font)) settings.font = 'classic';
+if (settings.theme === 'oldbook') { settings.theme = 'parchment'; settings.oldbook = 'on'; }
+if (settings.theme === 'mint') settings.theme = 'white';
+if (settings.theme === 'navy') settings.theme = 'dark';
 export const saveSettings = () => { try { localStorage.setItem('liboo-settings', JSON.stringify(settings)); } catch {} };
 
 // The Android part of the app. In a browser this does nothing.

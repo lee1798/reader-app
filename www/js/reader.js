@@ -3,9 +3,11 @@ import * as db from './db.js';
 import { pictureReader } from './books.js';
 import { $, el, esc, on, screen, sheet, back, toast, settings, saveSettings, uid, today, native, icon, zoom, loadFont, report, friendly, note, onTop } from './util.js';
 import { translate } from './translate.js';
+import { SHY, plain, inDom, hyphenate } from './hyphens.js';
 
-const FONTS = { serif: 'Lora, Georgia, serif', classic: 'Merriweather, "Times New Roman", serif', sans: 'Inter, Roboto, sans-serif', droid: '"Droid Serif", serif', opensans: '"Open Sans", sans-serif', mukta: '"Mukta Malar"', noto: '"Noto Sans Tamil"', hind: '"Hind Madurai"' };
-const FONT_NAMES = { serif: 'Lora', classic: 'Merriweather', sans: 'Inter', droid: 'Droid Serif', opensans: 'Open Sans', mukta: 'Mukta Malar', noto: 'Noto Sans Tamil', hind: 'Hind Madurai' };
+const FONTS = { classic: 'Merriweather, "Times New Roman", serif', droid: '"Droid Serif", serif', opensans: '"Open Sans", sans-serif', noto: '"Noto Sans Tamil"', hind: '"Hind Madurai"' };
+const FONT_NAMES = { classic: 'Merriweather', droid: 'Droid Serif', opensans: 'Open Sans', noto: 'Noto Sans Tamil', hind: 'Hind Madurai' };
+const FONT_GROUPS = [['English', ['classic', 'droid', 'opensans']], ['Tamil', ['noto', 'hind']]];
 const family = id => FONTS[id] || `"${id}", Georgia, serif`;
 // Pages must be measured with the real font, so wait for it first.
 const fontsReady = () => Promise.all([400, 700].map(w => document.fonts.load(`${w} ${settings.size}px ${family(settings.font)}, "Noto Sans Tamil"`, 'a அ'))).catch(() => {});
@@ -17,7 +19,7 @@ export async function openReader(bookId, onExit) {
   if (!book) return toast('That book is no longer in your library.');
   const saved = await db.notesOf(bookId);
   const root = screen(`
-    <div class="view" tabindex="0" aria-label="Book page"><div class="flow"><div class="skeleton">${'<i></i>'.repeat(14)}</div></div></div>
+    <div class="view" tabindex="0" aria-label="Book page"><div class="flow"><div class="skeleton">${'<i></i>'.repeat(30)}</div></div></div>
     <div class="measure" aria-hidden="true"></div>
     <div class="loading" role="status" hidden><div class="spinner"></div><span>Loading page…</span></div>
     <div class="status"><span class="chapname"></span><button data-act="chrome" class="counter"></button></div>
@@ -30,7 +32,8 @@ export async function openReader(bookId, onExit) {
       <nav><button data-act="contents">${icon('contents')}<span>Contents</span></button><button data-act="search">${icon('search')}<span>Search</span></button><button data-act="notes">${icon('notes')}<span>Notes</span></button><button data-act="settings">Aa<span>Settings</span></button></nav>
     </footer>
     <div class="selbar" hidden>${[['translate', 'Translate', 'translate'], ['copy', 'Copy', 'copy'], ['share', 'Share', 'share'], ['highlight', 'Highlight', 'pen'], ['note', 'Note', 'note']]
-      .map(([act, label, pic]) => `<button data-act="sel-${act}">${icon(pic)}<span>${label}</span></button>`).join('')}</div>`,
+      .map(([act, label, pic]) => `<button data-act="sel-${act}">${icon(pic)}<span>${label}</span></button>`).join('')}</div>
+    <div class="findbar" hidden><button data-act="findprev" aria-label="Previous match">‹</button><button class="grow" data-act="findlist" aria-label="All results"><b></b><small></small></button><button data-act="findnext" aria-label="Next match">›</button><button data-act="findclose" aria-label="Close search">${icon('close')}</button></div>`,
     () => { close(); onExit(); });
   root.classList.add('reader');
 
@@ -39,6 +42,7 @@ export async function openReader(bookId, onExit) {
     book, root, pictures: pictureReader(bookId), view: $('.view', root), flow: $('.flow', root), ch: 0, page: 0, pages: 1, est: null, from: null, landed: null, urls: [], token: 0, cache: new Map(), touched: 0,
     notes: saved,
   };
+  applyLook();                       // the chosen theme, before anything has loaded
   book.lastRead = Date.now();
   const listeners = new AbortController();
   r.stop = () => listeners.abort();
@@ -65,6 +69,12 @@ export async function openReader(bookId, onExit) {
   }, { passive: true });
   $('input[type=range]', root).addEventListener('change', e => goPage(Number(e.target.value)));
   document.addEventListener('selectionchange', showSelection, { signal: listeners.signal });
+  document.addEventListener('copy', e => {           // copied words must not carry the soft hyphens
+    const text = String(window.getSelection());
+    if (!text.includes(SHY)) return;
+    e.clipboardData.setData('text/plain', plain(text));
+    e.preventDefault();
+  }, { signal: listeners.signal });
   addEventListener('resize', () => {
     clearTimeout(me.resizing);
     me.resizing = setTimeout(() => {
@@ -121,6 +131,7 @@ function close() {
   native('setOrientation', 'auto');
   delete window.libooKey;
   r.stop();
+  clearFound();
   r.urls.forEach(URL.revokeObjectURL);
   r = null;
 }
@@ -132,9 +143,10 @@ function applyLook() {
   st.setProperty('--font', family(s.font));
   st.setProperty('--hyphen', s.hyphen);
   r.root.classList.toggle('clean', s.clean === 'on');
+  r.root.classList.toggle('bookstyle', s.bookstyle === 'on');
   r.root.classList.toggle('scrolling', s.anim === 'scroll');
   st.setProperty('--size', s.size + 'px');
-  st.setProperty('--line', s.line);
+  st.setProperty('--spacing', s.line);
   st.setProperty('--margin', s.margin + 'px');
   st.setProperty('--align', s.align);
   const auto = s.autobright === 'on';
@@ -298,11 +310,13 @@ async function show(ch, at = {}) {
   halt();
   r.view.scrollLeft = 0;
   r.flow.replaceChildren(...holder.childNodes);
+  if (settings.bookstyle === 'on') hyphenate(r.flow);
   paintHighlights();
+  paintFound();
   r.step = setColumns(r.flow);
   r.pages = countPages(r.flow);
   fitTotal(ch, came);
-  r.text = data.text;
+  r.text = plain(data.text);
   r.stale = true;
   r.spare?.remove();
   r.spare = null;
@@ -419,8 +433,10 @@ function textNodes(box = r.flow) {
   while (walker.nextNode()) {
     const node = walker.currentNode;
     if (!node.length) continue;           // highlighting can leave empty pieces behind
-    list.push({ node, start });
-    start += node.length;
+    const length = plain(node.data).length;
+    if (!length) continue;
+    list.push({ node, start, length });
+    start += length;
   }
   return list;
 }
@@ -429,9 +445,9 @@ function rangeAt(nodes, off) {
   if (!nodes.length) return range;        // a page that holds only pictures
   let i = nodes.length - 1;
   while (i > 0 && nodes[i].start > off) i--;
-  const at = Math.min(off - nodes[i].start, nodes[i].node.length - 1);
-  range.setStart(nodes[i].node, Math.max(0, at));
-  range.setEnd(nodes[i].node, Math.max(0, at) + 1);
+  const at = inDom(nodes[i].node.data, Math.max(0, Math.min(off - nodes[i].start, nodes[i].length - 1)));
+  range.setStart(nodes[i].node, at);
+  range.setEnd(nodes[i].node, at + 1);
   return range;
 }
 const pageOfRect = rect => {
@@ -446,7 +462,7 @@ function pageOfOffset(off) {
 function firstOffset() {
   const nodes = textNodes();
   if (!nodes.length || (!r.page && !scrolling())) return 0;
-  let low = 0, high = nodes.at(-1).start + nodes.at(-1).node.length;
+  let low = 0, high = nodes.at(-1).start + nodes.at(-1).length;
   while (low < high) {                                   // binary search for the first letter on this page
     const mid = (low + high) >> 1;
     const rect = rangeAt(nodes, mid).getClientRects()[0];
@@ -487,11 +503,14 @@ function numbers() {
 const totalChars = () => r.book.lengths.reduce((a, b) => a + b, 0) || 1;
 const charsBefore = () => r.book.lengths.slice(0, r.ch).reduce((a, b) => a + b, 0);
 
+// The chapter's own name: a leading "Chapter 3:" is left out when a name follows it.
+const chapterName = ch => ([...r.book.toc].reverse().find(t => t.ch <= ch)?.title || '').replace(/^\s*(?:chapter|அத்தியாயம்)\s*\d+\s*[:.\-–—]\s*(?=\S)/i, '');
+
 function status() {
   const { current, total } = numbers();
   const last = r.ch === r.book.lengths.length - 1 && r.page === r.pages - 1;
   r.book.percent = last ? 100 : Math.floor((charsBefore() + r.off) / totalChars() * 100);
-  const name = [...r.book.toc].reverse().find(t => t.ch <= r.ch)?.title || r.book.title;
+  const name = chapterName(r.ch) || r.book.title;
   r.root.querySelectorAll('.counter').forEach(n => { n.textContent = `${current}/${total}`; });
   r.root.querySelectorAll('.chapname').forEach(n => { n.textContent = name; });
   $('.percent', r.root).textContent = r.book.percent + '%';
@@ -513,7 +532,7 @@ function save() {
 // A small book is counted exactly. For a big one, three sample chapters show how much text fits
 // on a page, so there is nothing running in the background while you read.
 const EXACT_PARTS = 6;
-const layoutKey = () => JSON.stringify([3, r.view.clientWidth, r.view.clientHeight, settings.size, settings.line, settings.margin, settings.font, settings.align, settings.hyphen, scrolling()]);
+const layoutKey = () => JSON.stringify([4, r.view.clientWidth, r.view.clientHeight, settings.size, settings.line, settings.margin, settings.font, settings.align, settings.hyphen, scrolling(), settings.bookstyle]);
 async function estimate() {
   const me = r, token = r.layout = uid(), box = $('.measure', r.root), { book } = r;
   const key = layoutKey(), store = `liboo-pages-${book.id}`;
@@ -526,6 +545,7 @@ async function estimate() {
     const data = await part(me, i, () => !stale());
     if (stale()) return 0;
     box.innerHTML = data.html.replace(/<img[^>]*>/g, pictures ? '<p class="imgspace"></p>' : '');
+    if (settings.bookstyle === 'on') hyphenate(box);
     setColumns(box);
     const pages = countPages(box);
     box.replaceChildren();
@@ -620,7 +640,7 @@ function gestures(view) {
     return true;
   };
   view.addEventListener('pointerdown', e => {
-    if (e.target.closest('button, .top, .bottom, .selbar')) return;
+    if (e.target.closest('button, .top, .bottom, .selbar, .findbar')) return;
     fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (fingers.size === 2) {                                     // two fingers: change the text size
       pinch = { from: spread() || 1, size: settings.size };
@@ -697,7 +717,7 @@ async function follow(link) {
   const { file, anchor } = link.dataset, me = r;
   const ch = r.book.anchors[`${file}#${anchor}`] ?? r.book.files[file];
   if (ch === undefined) return;
-  if (anchor && link.textContent.trim().length <= 4) {            // short link text such as [1] is a footnote
+  if (anchor && plain(link.textContent).trim().length <= 4) {            // short link text such as [1] is a footnote
     const { data } = await db.readPart(`${me.book.id}/${ch}`, () => r === me);
     if (r !== me || !data) return;
     const holder = el(`<div>${data.html.replace(/<img[^>]*>/g, '')}</div>`);
@@ -715,7 +735,7 @@ function selection() {
   const range = sel.getRangeAt(0), head = document.createRange();
   head.setStart(r.flow, 0);
   head.setEnd(range.startContainer, range.startOffset);
-  const start = head.toString().length, text = range.toString();
+  const start = plain(head.toString()).length, text = plain(range.toString());
   return text.trim() ? { text: text.trim(), start, end: start + text.length } : null;
 }
 function showSelection() {
@@ -727,12 +747,12 @@ function showSelection() {
 
 function paintHighlights() {
   for (const note of r.notes.filter(n => n.type === 'highlight' && n.ch === r.ch)) {
-    for (const { node, start } of textNodes()) {
-      const from = Math.max(note.start - start, 0), to = Math.min(note.end - start, node.length);
+    for (const { node, start, length } of textNodes()) {
+      const from = Math.max(note.start - start, 0), to = Math.min(note.end - start, length);
       if (from >= to) continue;
       const range = document.createRange(), mark = document.createElement('mark');
-      range.setStart(node, from);
-      range.setEnd(node, to);
+      range.setStart(node, inDom(node.data, from));
+      range.setEnd(node, inDom(node.data, to - 1) + 1);
       mark.style.background = note.color;
       mark.dataset.id = note.id;
       range.surroundContents(mark);
@@ -745,12 +765,12 @@ function preview(from, to) {
   const flow = r.root.querySelector('.view:not(.ghost) .flow'), walk = document.createTreeWalker(flow, NodeFilter.SHOW_TEXT);
   let at = 0, out = '', last = null, node;
   while ((node = walk.nextNode()) && at < to) {
-    const end = at + node.data.length;
+    const data = plain(node.data), end = at + data.length;
     if (end > from) {
       const block = node.parentElement.closest('p,h1,h2,h3,h4,h5,h6,li,div,blockquote,td,pre,dt,dd');
       if (last && block !== last) out += ' ';
       last = block;
-      out += node.data.slice(Math.max(0, from - at), to - at);
+      out += data.slice(Math.max(0, from - at), to - at);
     }
     at = end;
   }
@@ -841,47 +861,127 @@ function remembered(add) {
   return list;
 }
 
+const FOUND_LIMIT = 500;
+
+// Search results stay with the book: a bar steps from one match to the next, and the list opens where you were.
 function search() {
-  const node = panel('Search', `<form><input class="field" type="search" placeholder="Word, phrase or page number" aria-label="Search in book"></form><div class="history"></div><div class="results"></div>`);
-  const results = $('.results', node);
-  let hits = [], round = 0;
+  const node = panel('Search', `<form><input class="field" type="search" enterkeyhint="search" placeholder="Word, phrase or page number" aria-label="Search in book"></form><div class="history"></div><div class="results"></div>`);
+  const results = $('.results', node), input = $('input', node);
   const me = r;
-  $('form', node).onsubmit = async e => {
+  let find = me.find;
+  const row = (h, i) => `<button class="row text ${i === find.i ? 'active' : ''}" data-act="hit" data-i="${i}"><small>${esc(chapterName(h.ch))} · ${h.percent}%</small>…${h.html}…</button>`;
+  const draw = done => {
+    const page = /^\d+$/.test(find.query) ? Number(find.query) : 0;
+    results.innerHTML = (page > 0 && page <= numbers().total ? `<button class="row" data-act="page" data-p="${page}">Go to page ${page}</button>` : '')
+      + `<p class="sm">${find.hits.length}${find.hits.length === FOUND_LIMIT ? '+' : ''} results${done ? '' : ' · searching…'}</p>` + find.hits.map(row).join('');
+  };
+  async function run(mine) {
+    const q = mine.query.toLowerCase(), total = totalChars();
+    let before = 0, shown = 0;
+    for (let ch = 0; ch < me.book.lengths.length && mine.hits.length < FOUND_LIMIT; ch++) {
+      // Carry on after a result is chosen, so that "next" can reach the whole book.
+      const wanted = () => r === me && find === mine && (node.isConnected || me.find === mine);
+      const text = plain((await db.readPart(`${me.book.id}/${ch}`, wanted)).data?.text || '');
+      if (!wanted()) return;
+      const low = text.toLowerCase();
+      for (let at = low.indexOf(q); at >= 0 && mine.hits.length < FOUND_LIMIT; at = low.indexOf(q, at + q.length)) {
+        mine.hits.push({ ch, off: at, percent: Math.floor((before + at) / total * 100),
+          html: `${esc(text.slice(Math.max(0, at - 40), at))}<b>${esc(text.slice(at, at + q.length))}</b>${esc(text.slice(at + q.length, at + q.length + 60))}` });
+      }
+      before += me.book.lengths[ch];
+      if (node.isConnected && performance.now() - shown > 300) { shown = performance.now(); draw(false); }
+    }
+    mine.done = true;
+    if (node.isConnected) draw(true);
+    if (me.find === mine) { paintFound(); showFind(); }
+  }
+  $('form', node).onsubmit = e => {
     e.preventDefault();
-    const query = $('input', node).value.trim();
+    const query = input.value.trim();
     if (!query || r !== me) return;
-    const mine = ++round;
+    input.blur();
     remembered(query);
     drawHistory();
-    hits = [];
-    results.textContent = 'Searching…';
-    for (let ch = 0; ch < r.book.lengths.length && hits.length < 100; ch++) {
-      const text = (await db.readPart(`${me.book.id}/${ch}`, () => r === me && mine === round)).data?.text || '';
-      if (r !== me || mine !== round || !node.isConnected) return;
-      const low = text.toLowerCase(), q = query.toLowerCase();
-      for (let at = low.indexOf(q); at >= 0 && hits.length < 100; at = low.indexOf(q, at + q.length)) {
-        hits.push({ ch, off: at, html: `${esc(text.slice(Math.max(0, at - 40), at))}<b>${esc(text.slice(at, at + q.length))}</b>${esc(text.slice(at + q.length, at + q.length + 60))}` });
-      }
-    }
-    const page = /^\d+$/.test(query) ? Number(query) : 0;
-    results.innerHTML = (page > 0 && page <= numbers().total ? `<button class="row" data-act="page" data-p="${page}">Go to page ${page}</button>` : '')
-      + `<p class="sm">${hits.length}${hits.length === 100 ? '+' : ''} results</p>`
-      + hits.map((h, i) => `<button class="row text" data-act="hit" data-i="${i}">…${h.html}…</button>`).join('');
+    find = { query, hits: [], i: -1, done: false };
+    draw(false);
+    run(find);
   };
   const drawHistory = () => {
     $('.history', node).innerHTML = `<div class="chips">${remembered().map(q => `<button class="chip" data-act="again" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`;
   };
   drawHistory();
   on(node, {
-    again(b) { $('input', node).value = b.dataset.q; $('form', node).requestSubmit(); },
-    async hit(b) { const h = hits[b.dataset.i]; await back(); jump(h.ch, { off: h.off }); },
+    again(b) { input.value = b.dataset.q; $('form', node).requestSubmit(); },
+    async hit(b) {
+      const i = Number(b.dataset.i);
+      me.find = find;
+      await back();
+      goHit(i);
+    },
     async page(b) { await back(); goPage(Number(b.dataset.p)); },
   });
+  if (find) {
+    input.value = find.query;
+    draw(find.done);
+    $('.row.active', results)?.scrollIntoView({ block: 'center' });
+  } else input.focus();
+}
+
+// A range over the letters from one position to another in the shown chapter.
+function spanRange(nodes, from, to) {
+  const first = rangeAt(nodes, from), last = rangeAt(nodes, to - 1);
+  first.setEnd(last.endContainer, last.endOffset);
+  return first;
+}
+function clearFound() {
+  window.CSS?.highlights?.delete('found');
+  window.CSS?.highlights?.delete('found-now');
+}
+function paintFound() {
+  clearFound();
+  const f = r?.find;
+  if (!f || f.i < 0 || !window.Highlight || !CSS.highlights) return;
+  const nodes = textNodes(), now = [], others = [];
+  if (!nodes.length) return;
+  f.hits.forEach((h, i) => { if (h.ch === r.ch) (i === f.i ? now : others).push(spanRange(nodes, h.off, h.off + f.query.length)); });
+  CSS.highlights.set('found', new Highlight(...others));
+  CSS.highlights.set('found-now', new Highlight(...now));
+}
+function showFind() {
+  if (!r) return;
+  const bar = $('.findbar', r.root), f = r.find;
+  bar.hidden = !f || f.i < 0;
+  if (bar.hidden) return;
+  $('b', bar).textContent = `${f.i + 1} of ${f.hits.length}${f.hits.length === FOUND_LIMIT || !f.done ? '+' : ''}`;
+  $('small', bar).textContent = f.query;
+  $('[data-act=findprev]', bar).disabled = f.i === 0;
+  $('[data-act=findnext]', bar).disabled = f.i >= f.hits.length - 1;
+  // The bar moves to the top when it would hide the word.
+  bar.classList.remove('up');
+  const h = f.hits[f.i];
+  if (h.ch === r.ch) {
+    const rects = [...spanRange(textNodes(), h.off, h.off + f.query.length).getClientRects()];     // a hyphenated word has two
+    const top = bar.getBoundingClientRect().top - 6, width = innerWidth;
+    if (rects.some(rect => rect.bottom > top && rect.left < width && rect.right > 0)) bar.classList.add('up');
+  }
+}
+async function goHit(i) {
+  const f = r?.find, h = f?.hits[i];
+  if (!h) return;
+  const me = r;
+  f.i = i;
+  r.root.classList.remove('chrome');
+  if (h.ch === r.ch && !scrolling() && !r.busy) {
+    remember();
+    setPage(pageOfOffset(h.off));
+    landed();
+    paintFound();
+  } else await jump(h.ch, { off: h.off });
+  if (r === me && me.find === f && f.i === i) showFind();
 }
 
 function notes(tab = 'bookmark') {
   const node = panel('Bookmarks and notes', `<div class="tabs"><button data-act="tab" data-t="bookmark">Bookmarks</button><button data-act="tab" data-t="highlight">Highlights</button><button data-act="tab" data-t="word">Words</button></div><div class="list"></div>`);
-  const chapterName = ch => ([...r.book.toc].reverse().find(t => t.ch <= ch)?.title || '').replace(/^\s*(\d+)\s*$/, 'Chapter $1');
   const card = n => `<div class="card note" style="--mark:${esc(n.color || 'var(--line)')}"><button class="row text" data-act="go" data-id="${n.id}">${n.name ? `<b>${esc(n.name)}</b><br>` : ''}<span class="quote">${esc(n.text)}</span>${n.note ? `<small>Note: ${esc(n.note)}</small>` : ''}<small>${esc([chapterName(n.ch), n.date].filter(Boolean).join(' · '))}</small>${tab === 'bookmark' ? '' : ''}</button>
     <div class="tools"><button class="ib flat" data-act="remove" data-id="${n.id}" aria-label="Delete">${icon('close')}</button>${tab === 'bookmark' ? `<button class="ib flat" data-act="rename" data-id="${n.id}" aria-label="Rename">${icon('pen')}</button>` : ''}</div></div>`;
   const draw = async () => {
@@ -949,18 +1049,25 @@ export async function readingSettings(changed) {
   const seg = (key, options) => `<div class="seg">${options.map(([v, label, pic, name]) => `<button class="${active(key, v)}" data-act="set" data-k="${key}" data-v="${v}" aria-label="${name || label}">${pic ? icon(pic) : ''}${label ? `<span>${label}</span>` : ''}</button>`).join('')}</div>`;
   const stepper = (key, label, text) => `<div class="line"><span class="label">${label}</span><div class="stepper"><button data-act="step" data-k="${key}" data-d="-1" aria-label="Less ${label}">${text?.[0] || '−'}</button><output data-out="${key}">${shown(key)}</output><button data-act="step" data-k="${key}" data-d="1" aria-label="More ${label}">${text?.[1] || '+'}</button></div></div>`;
   const toggle = (key, label, on, off) => `<button class="line switch" role="switch" aria-checked="${settings[key] === on}" data-act="flip" data-k="${key}" data-on="${on}" data-off="${off}"><span>${label}</span><i></i></button>`;
-  const fontButton = (id, name) => `<button class="${active('font', id)}" data-act="set" data-k="font" data-v="${esc(id)}"><span style='font-family:${esc(family(id))}'>${esc(name)}</span></button>`;
+  const fontRow = (id, name, added) => `<div class="fl-row ${active('font', id)}"><button class="fl-pick" data-act="set" data-k="font" data-v="${esc(id)}"><span style='font-family:${esc(family(id))}'>${esc(name)}</span>${settings.font === id ? icon('check') : ''}</button>${added ? `<button class="fl-bin" data-act="askremove" data-v="${esc(id)}" aria-label="Remove ${esc(name)}">${icon('trash')}</button>` : ''}</div>`;
+  let fontOpen = false;
+  const fontList = () => `<div class="fl"><button class="fl-head" data-act="fontopen" aria-expanded="${fontOpen}"><b>Font</b><span>${esc(FONT_NAMES[settings.font] || settings.font)} ${fontOpen ? '▴' : '▾'}</span></button>${fontOpen ? `<div class="fl-list">${FONT_GROUPS.map(([label, ids]) => `<div class="fl-group">${label}</div>${ids.map(id => fontRow(id, FONT_NAMES[id])).join('')}`).join('')}${fonts.length ? `<div class="fl-group">Your fonts</div>${fonts.map(f => fontRow(f.name, f.name, true)).join('')}` : ''}</div>
+    <label class="fl-add">${icon('plus')}<span>Add font</span><input type="file" accept=".ttf,.otf,.woff,.woff2" hidden></label>` : ''}</div>`;
+  const OLD = [['parchment', 'Parchment'], ['paperback', 'Paperback'], ['manuscript', 'Manuscript'], ['ivory', 'Ivory'], ['newsprint', 'Newsprint'], ['candle', 'Candlelight']];
+  const themeRow = () => `<button class="line switch" role="switch" aria-checked="${settings.oldbook === 'on'}" data-act="oldbook"><span>Old book themes</span><i></i></button>${settings.oldbook === 'on'
+    ? `<div class="themes">${OLD.map(([t, name]) => `<button data-act="set" data-k="theme" data-v="${t}" class="${active('theme', t)}" aria-label="${name} theme"><i data-theme="${t}">Aa</i><span>${name}</span></button>`).join('')}</div>`
+    : `<div class="swatches">${['white', 'rose', 'sepia', 'dark', 'black'].map(t => `<button data-act="set" data-k="theme" data-v="${t}" data-theme="${t}" class="${active('theme', t)}" aria-label="${t} theme"></button>`).join('')}</div>`}`;
   const shown = key => key === 'line' ? Number(settings.line).toFixed(1) : settings[key];
   const panes = {
-    text: () => `<div class="swatches">${['white', 'rose', 'sepia', 'dark', 'black'].map(t => `<button data-act="set" data-k="theme" data-v="${t}" data-theme="${t}" class="${active('theme', t)}" aria-label="${t} theme"></button>`).join('')}</div>
+    text: () => `${themeRow()}
       <div class="line">${icon('sun')}<input type="range" aria-label="Brightness" data-k="bright" min="5" max="100" step="5" value="${settings.bright}"><button class="chip ${active('autobright', 'on')}" data-act="auto">Auto</button></div>
-      <div class="fonts">${Object.entries(FONT_NAMES).map(([id, name]) => fontButton(id, name)).join('')}${fonts.map(f => fontButton(f.name, f.name)).join('')}
-        <label>${icon('plus')}<span>Add font</span><input type="file" accept=".ttf,.otf,.woff,.woff2" hidden></label></div>
+      ${fontList()}
       ${stepper('size', 'Size', ['<span style="font-size:16px">A−</span>', 'A+'])}`,
     layout: () => `${stepper('line', 'Line spacing')}${stepper('margin', 'Margins')}
-      <div class="line"><span class="label">Alignment</span>${seg('align', [['left', '', 'left', 'Left'], ['justify', '', 'justify', 'Justify']])}</div>
+      ${settings.bookstyle === 'on' ? '' : `<div class="line"><span class="label">Alignment</span>${seg('align', [['left', '', 'left', 'Left'], ['justify', '', 'justify', 'Justify']])}</div>`}
       <div class="line"><span class="label">Orientation</span>${seg('orient', [['auto', 'Auto', 'rotate'], ['portrait', '', 'portrait', 'Portrait'], ['landscape', '', 'landscape', 'Landscape']])}</div>
-      ${toggle('hyphen', 'Word breaking (hyphens)', 'auto', 'manual')}${toggle('clean', 'Text and nothing more', 'on', 'off')}`,
+      ${settings.bookstyle === 'on' ? '' : toggle('hyphen', 'Word breaking (hyphens)', 'auto', 'manual')}${toggle('clean', 'Text and nothing more', 'on', 'off')}
+      <b>Page layout</b>${toggle('bookstyle', 'Book style: justified with hyphens', 'on', 'off')}`,
     controls: () => `<b>Page turn</b><div class="grid3">${[['slide', 'Shift'], ['overlay', 'Overlay'], ['withdraw', 'Withdraw'], ['vertical', 'Vertical'], ['scroll', 'Scrolling'], ['none', 'None']].map(([v, l]) => `<button class="chip ${active('anim', v)}" data-act="set" data-k="anim" data-v="${v}">${l}</button>`).join('')}</div>
       <div class="line"><span class="label">Edge taps</span>${seg('zones', [['left', 'Left = next'], ['normal', 'Right = next']])}<button class="ib" data-act="zones" aria-label="Show tap zones">${icon('touch')}</button></div>
       ${toggle('volume', 'Volume buttons turn pages', 'on', 'off')}`,
@@ -973,9 +1080,18 @@ export async function readingSettings(changed) {
   let waiting;
   const apply = () => { saveSettings(); clearTimeout(waiting); waiting = setTimeout(changed, 150); };
   const draw = () => {
+    const scrolled = $('.fl-list', node)?.scrollTop;
     node.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.t === prefsTab));
     pane.innerHTML = panes[prefsTab]();
+    const list = $('.fl-list', node);
+    if (!list) return;
+    // Keep the place in the list; when it has just been opened, start at the font in use.
+    const row = $('.fl-row.active', list);
+    list.scrollTop = scrolled ?? Math.max(0, (row?.offsetTop || 0) - 88);
+    list.addEventListener('scroll', closeAsk, { passive: true });
   };
+  const closeAsk = () => $('.fl-pop', node)?.remove();
+  box.addEventListener('click', e => { if (!e.target.closest('.fl-pop, .fl-bin')) closeAsk(); });
   const step = (key, direction) => {
     const [min, max, by] = { size: [12, 34, 1], line: [1.2, 2.2, .1], margin: [8, 48, 2] }[key];
     settings[key] = Math.round(Math.max(min, Math.min(max, settings[key] + direction * by)) * 10) / 10;
@@ -1003,6 +1119,40 @@ export async function readingSettings(changed) {
     set(b) { settings[b.dataset.k] = b.dataset.v; draw(); apply(); },
     flip(b) { const { k, on: yes, off } = b.dataset; settings[k] = settings[k] === yes ? off : yes; draw(); apply(); },
     auto() { settings.autobright = settings.autobright === 'on' ? 'off' : 'on'; draw(); apply(); },
+    oldbook() {
+      // Each side remembers its own choice.
+      if (settings.oldbook === 'on') { settings.oldtheme = settings.theme; settings.theme = settings.plaintheme || 'rose'; settings.oldbook = 'off'; }
+      else { settings.plaintheme = settings.theme; settings.theme = settings.oldtheme || 'parchment'; settings.oldbook = 'on'; }
+      draw(); apply();
+    },
+    fontopen() {
+      fontOpen = !fontOpen;
+      draw();
+      if (fontOpen) box.scrollTop += $('.fl', node).getBoundingClientRect().top - $('.tabs', node).getBoundingClientRect().bottom;
+    },
+    askremove(b) {
+      const name = b.dataset.v, card = $('.fl', node);
+      closeAsk();
+      const pop = el(`<div class="fl-pop" role="dialog" aria-label="Remove font"><b>Remove this font?</b><div><button data-act="keepfont">Cancel</button><button class="danger" data-act="removefont">Remove</button></div></div>`);
+      pop.dataset.v = name;
+      card.append(pop);
+      const at = b.getBoundingClientRect(), from = card.getBoundingClientRect();
+      pop.style.top = `${at.bottom - from.top + 2}px`;
+      pop.scrollIntoView({ block: 'nearest' });
+    },
+    keepfont: closeAsk,
+    async removefont() {
+      const name = $('.fl-pop', node)?.dataset.v;
+      closeAsk();
+      const at = fonts.findIndex(f => f.name === name);
+      if (at < 0) return;
+      await db.del('fonts', name);
+      fonts.splice(at, 1);
+      for (const face of [...document.fonts]) if (face.family.replace(/^["']|["']$/g, '') === name) document.fonts.delete(face);
+      if (settings.font === name) { settings.font = 'classic'; apply(); }
+      draw();
+      toast('Font removed.');
+    },
     zones() {
       const left = settings.zones === 'left';
       const guide = el(`<div class="zones" aria-hidden="true"><div>${left ? 'Next' : 'Previous'}</div><div>Menu</div><div>${left ? 'Previous' : 'Next'}</div></div>`);
@@ -1041,6 +1191,10 @@ const actions = {
   chrome: () => r.root.classList.toggle('chrome'),
   contents, search, notes: () => notes(),
   settings: () => readingSettings(() => { applyDevice(); relayout(); }),
+  findprev() { if (r?.find) goHit(r.find.i - 1); },
+  findnext() { if (r?.find) goHit(r.find.i + 1); },
+  findlist: search,
+  findclose() { if (!r) return; r.find = null; clearFound(); showFind(); },
   async bookmark() {
     const me = r;
     if (!me || me.off === undefined) return;          // still opening

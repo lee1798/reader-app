@@ -62,6 +62,6 @@ async function readPage(file) {
     $('.chips', node).hidden = false;
     note.textContent = 'Press and hold to select words, then tap Translate.';
   } catch (error) {
-    note.textContent = navigator.onLine ? error.message : 'You are offline.';
+    note.textContent = !navigator.onLine ? 'You are offline.' : error.friendly ? error.message : 'That photo could not be read. Try taking it again.';
   }
 }

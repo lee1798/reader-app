@@ -81,7 +81,13 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void share(String text) {
             Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
-            runOnUiThread(() -> startActivity(Intent.createChooser(send, "Share")));
+            runOnUiThread(() -> {
+                try {
+                    startActivity(Intent.createChooser(send, "Share"));
+                } catch (Exception e) {          // for example, far too much text to hand over
+                    android.widget.Toast.makeText(MainActivity.this, "Could not share this.", android.widget.Toast.LENGTH_SHORT).show();
+                }
+            });
         }
 
         // Offers a book file to other apps. They get read access to this one file only.
@@ -90,9 +96,10 @@ public class MainActivity extends BridgeActivity {
             try {
                 File file = new File(path).getCanonicalFile();
                 String name = file.getName().toLowerCase();
-                if (!file.isFile() || !file.getPath().startsWith("/storage/") || !name.matches(".*\\.(epub|pdf|txt|html|htm)")) return false;
+                if (!file.isFile() || !file.getPath().startsWith("/storage/") || !name.matches(".*\\.(epub|mobi|azw|azw3|pdf|txt|html|htm)")) return false;
                 Uri uri = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".fileprovider", file);
                 String type = name.endsWith(".pdf") ? "application/pdf" : name.endsWith(".epub") ? "application/epub+zip"
+                        : name.endsWith(".mobi") || name.endsWith(".azw") || name.endsWith(".azw3") ? "application/x-mobipocket-ebook"
                         : name.endsWith(".txt") ? "text/plain" : "text/html";
                 Intent send = new Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri)
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);

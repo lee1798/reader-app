@@ -13,7 +13,9 @@ export async function gemini(parts, config) {
   }).catch(error => {
     throw friendly(error.name === 'TimeoutError' ? 'The translator took too long. Try again.' : 'Could not reach the translator. Check your internet.');
   });
-  if (!response.ok) throw friendly(response.status === 429 ? 'Daily limit reached. Try again later.' : `Translation failed (${response.status}). Check your key and model name.`);
+  if (!response.ok) throw friendly(response.status === 429 ? 'Daily limit reached. Try again later.'
+    : response.status >= 500 ? 'Gemini is busy. Try again in a moment.'
+    : `Gemini refused the request (${response.status}). Check your key and model name.`);
   const data = await response.json().catch(() => { throw friendly('The translator sent an unclear answer. Try again.'); });
   return data.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
 }
@@ -22,14 +24,16 @@ const ask = async text => JSON.parse(await gemini([{ text: `Translate the text b
 
 export function translate(text, book, onHighlight) {
   let result = null;
-  const node = sheet(`<h2>${esc(text)}</h2><div class="answer" aria-live="polite"></div>
+  const node = sheet(`<h2 class="picked">${esc(text)}</h2><div class="answer" aria-live="polite"></div>
     <div class="chips"><button class="btn pri" data-act="keep" disabled>Save to flashcards</button>${onHighlight ? '<button class="btn" data-act="mark">Highlight</button>' : ''}</div>`, {
     mark: () => onHighlight(),
     async keep(button) {
-      await db.put('notes', { id: uid(), bookId: book.id, bookTitle: book.title, type: 'word', text, ta: result.ta, meaning: result.meaning, date: today() });
+      // The same word from the same book updates its card instead of making a second one.
+      const old = (await db.all('notes')).find(n => n.type === 'word' && n.bookId === book.id && n.text.toLowerCase() === text.toLowerCase());
+      await db.put('notes', { id: old?.id || uid(), bookId: book.id, bookTitle: book.title, type: 'word', text, ta: result.ta, meaning: result.meaning, date: today() });
       button.textContent = 'Saved';
       button.disabled = true;
-      toast('Added to your cards.');
+      toast(old ? 'Already in your cards.' : 'Added to your cards.');
     },
   });
   const answer = $('.answer', node);

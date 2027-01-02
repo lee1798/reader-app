@@ -2,7 +2,7 @@
 import * as db from './db.js';
 import { $, esc, on, screen, back, toast, icon, loadFont } from './util.js';
 
-const BOOKS = ['epub', 'pdf', 'txt', 'html', 'htm'], FONTS = ['ttf', 'otf'];
+const BOOKS = ['epub', 'mobi', 'azw', 'azw3', 'pdf', 'txt', 'html', 'htm'], FONTS = ['ttf', 'otf'];
 const ext = name => name.split('.').pop().toLowerCase();
 export const hasStorage = () => Boolean(window.LibooNative?.list);
 const list = path => JSON.parse(window.LibooNative.list(path));
@@ -28,7 +28,7 @@ export function browse(onPick, { pickFolder = false } = {}) {
   if (!allowed()) return;
   const places = roots();
   let path = places[0].path, home = path, items = [];
-  const picked = new Map(), types = new Set(['epub', 'pdf']);
+  const picked = new Map(), types = new Set(['epub', 'mobi', 'pdf']);
   const node = screen('');
   function draw() {
     items = list(path)
@@ -36,7 +36,7 @@ export function browse(onPick, { pickFolder = false } = {}) {
       .sort((a, b) => b.dir - a.dir || a.name.localeCompare(b.name));
     node.innerHTML = `<div class="head"><button class="ib" data-act="up" aria-label="Back">${icon('back')}</button><h1>${pickFolder ? 'Choose a folder' : 'Browse files'}</h1></div>
       <div class="body"><div class="chips">${places.map((p, i) => `<button class="chip ${p.path === home ? 'active' : ''}" data-act="place" data-i="${i}">${esc(p.name)}</button>`).join('')}</div>
-      ${pickFolder ? '' : `<div class="chips">${['epub', 'pdf', 'txt', 'html'].map(t => `<button class="chip ${types.has(t) ? 'active' : ''}" data-act="type" data-t="${t}">${t.toUpperCase()}</button>`).join('')}</div>`}
+      ${pickFolder ? '' : `<div class="chips">${['epub', 'mobi', 'pdf', 'txt', 'html'].map(t => `<button class="chip ${types.has(t) ? 'active' : ''}" data-act="type" data-t="${t}">${t.toUpperCase()}</button>`).join('')}</div>`}
       <small>${esc(path)}</small>
       ${items.map((f, i) => `<button class="row" data-act="item" data-i="${i}">${f.dir ? '<span class="check">▸</span>' : `<span class="check">${picked.has(f.path) ? '☑' : '☐'}</span>`}<span class="grow">${esc(f.name)}${f.dir ? '' : `<small>${(f.size / 1048576).toFixed(1)} MB</small>`}</span></button>`).join('') || `<p class="sm">${pickFolder ? 'No folders inside. You can use this one.' : 'Nothing to show here.'}</p>`}
       </div><div class="pickbar">${pickFolder ? '<button class="btn pri" data-act="done">Use this folder</button>'
@@ -80,7 +80,7 @@ export async function scan(onPick) {
     for (const f of list(folder)) {
       if (f.name.startsWith('.')) continue;
       if (f.dir) { if (f.name !== 'Android') queue.push(f.path); }
-      else if (['epub', 'pdf'].includes(ext(f.name))) books.push(f);
+      else if (['epub', 'mobi', 'azw', 'azw3', 'pdf'].includes(ext(f.name))) books.push(f);
       else if (FONTS.includes(ext(f.name))) fonts.push(f);
     }
     $('.found', node).textContent = `${books.length} books and ${fonts.length} fonts found`;

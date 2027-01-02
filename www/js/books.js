@@ -1,7 +1,8 @@
-// Turns EPUB, TXT and HTML files into clean chapters.
+// Turns EPUB, MOBI, TXT and HTML files into clean chapters.
 import * as db from './db.js';
 import { readPdf } from './pdf.js';
 import { openZip } from './zip.js';
+import { openMobi } from './mobi.js';
 import { restored } from './backup.js';
 import { friendly, note } from './util.js';
 
@@ -220,6 +221,43 @@ async function readEpub(book, file, progress) {
     .filter(t => t.ch !== undefined && t.title);
 }
 
+const MOBI_TYPES = ['mobi', 'azw', 'azw3'];
+
+async function readMobi(book, file, progress) {
+  const source = await openMobi(file);
+  book.title = source.title || book.title;
+  book.author = source.author || book.author;
+  const pictures = new Map();
+  const savePicture = async (index, load) => {
+    if (!pictures.has(index)) {
+      const blob = await load();
+      const name = blob && `mobi/${index}.${blob.type.split('/')[1]}`;
+      if (blob) await db.put('images', blob, `${book.id}/${name}`);
+      pictures.set(index, name);
+    }
+    return pictures.get(index);
+  };
+  const toc = [];
+  for (let i = 0; i < source.count; i++) {
+    const section = await source.section(i, savePicture);
+    if (section?.body) {
+      const root = document.createElement('div');
+      clean(section.body, root, `s${i}`);
+      const first = book.lengths.length;
+      await addChapters(book, root, `s${i}`, section.marks[0]?.title);
+      // An entry is kept even when its section is only a heading or a page mark.
+      for (const mark of section.marks) toc.push({ title: mark.title, anchor: mark.anchor, ch: book.anchors[`s${i}#${mark.anchor}`] ?? first });
+    }
+    progress?.(i + 1, source.count);
+  }
+  book.toc = toc.filter(t => t.ch < book.lengths.length).sort((a, b) => a.ch - b.ch);
+  const cover = await source.cover();
+  if (cover) {
+    await db.put('images', await thumbnail(cover), `${book.id}/mobi/cover`);
+    book.cover = 'mobi/cover';
+  }
+}
+
 async function readPlain(book, file, isHtml) {
   const [a, b] = new Uint8Array(await file.slice(0, 2).arrayBuffer());
   const wide = a === 0xff && b === 0xfe ? 'utf-16le' : a === 0xfe && b === 0xff ? 'utf-16be' : '';
@@ -279,7 +317,7 @@ export const tidy = () => inTurn(db.sweep);
 
 async function importOne(file, progress, copied) {
   const ext = file.name.split('.').pop().toLowerCase();
-  if (!['epub', 'txt', 'html', 'htm', 'pdf'].includes(ext)) throw new Error('Only EPUB, PDF, TXT and HTML files work.');
+  if (!['epub', 'txt', 'html', 'htm', 'pdf', ...MOBI_TYPES].includes(ext)) throw new Error('Only EPUB, MOBI, PDF, TXT and HTML files work.');
   if (!file.size) throw new Error('The file is empty.');
   // A large file is recognised by its size and both ends, so it never has to be read into memory whole.
   const sample = file.size <= WHOLE_HASH ? file
@@ -301,6 +339,7 @@ async function importOne(file, progress, copied) {
   try {
     if (ext === 'epub') await readEpub(book, file, progress);
     else if (ext === 'pdf') await readPdf(book, file);
+    else if (MOBI_TYPES.includes(ext)) await readMobi(book, file, progress);
     else await readPlain(book, file, ext !== 'txt');
     if (!book.lengths.length && !book.pages) throw new Error('No readable text was found.');
     const textDone = book.textDone || Date.now();

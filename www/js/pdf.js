@@ -49,12 +49,13 @@ export async function openPdf(book, onExit) {
   let doc, number = (book.pos.page || 0) + 1, zoom = 1, task, closed = false;
   const notes = await db.notesOf(book.id);
   let marks = notes.filter(n => n.type === 'bookmark'), highlights = notes.filter(n => n.type === 'highlight' && n.rects);
-  let drawing = 0, picked = null, drawnWidth = 0, resizing;
+  let drawing = 0, picked = null, drawnWidth = 0, resizing, finding = null;
   const listeners = new AbortController();
   const root = screen(`
     <div class="pdfhead"><button class="ib" data-act="exit" aria-label="Back">${icon('back')}</button><h1 class="grow title">${esc(book.title)}</h1><button class="ib" data-act="find" aria-label="Search">${icon('search')}</button><button class="ib" data-act="marks" aria-label="Bookmarks">${icon('contents')}</button><button class="ib" data-act="mark" aria-label="Bookmark">${icon('bookmark')}</button></div>
-    <div class="pdfbox"><div class="pdfpage"><canvas aria-label="PDF page"></canvas><div class="paint"></div><div class="textLayer"></div></div></div>
+    <div class="pdfbox"><div class="skeleton">${'<i></i>'.repeat(30)}</div><div class="pdfpage"><canvas aria-label="PDF page"></canvas><div class="paint"></div><div class="textLayer"></div></div></div>
     <div class="selbar" hidden><button data-act="sel-translate">${icon('translate')}Translate</button><button data-act="sel-copy">${icon('copy')}Copy</button><button data-act="sel-highlight">${icon('pen')}Highlight</button></div>
+    <div class="findbar" hidden><button data-act="findprev" aria-label="Previous match">‹</button><button class="grow" data-act="find" aria-label="All results"><b></b><small></small></button><button data-act="findnext" aria-label="Next match">›</button><button data-act="findclose" aria-label="Close search">${icon('close')}</button></div>
     <div class="pdffoot"><input type="range" min="1" value="1" aria-label="Go to page">
       <div class="between"><button class="ib" data-act="prev" aria-label="Previous page">«</button><b class="counter">Opening…</b><button class="link" data-act="fit">Fit</button><button class="ib" data-act="next" aria-label="Next page">»</button></div></div>`,
     () => {
@@ -77,6 +78,46 @@ export async function openPdf(book, onExit) {
   function paintHighlights() {
     paint.innerHTML = highlights.filter(h => h.page === number).flatMap(h => h.rects.map(([x, y, w, height]) =>
       `<i style="left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${height * 100}%;background:${esc(h.color)}"></i>`)).join('');
+    paintFound();
+  }
+
+  // Marks every place the searched words appear on this page.
+  function paintFound() {
+    if (!finding || finding.i < 0) return;
+    const walker = document.createTreeWalker(layer, NodeFilter.SHOW_ALL), nodes = [];
+    let all = '';
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (node.nodeName === 'BR') all += ' ';
+      else if (node.nodeType === 3 && node.length) { nodes.push({ node, start: all.length }); all += node.data; }
+    }
+    const low = all.toLowerCase(), q = finding.query, page = sheetPage.getBoundingClientRect();
+    const spot = at => nodes.findLast(n => n.start <= at);
+    for (let at = low.indexOf(q), n = 0; at >= 0 && n < 100; at = low.indexOf(q, at + q.length), n++) {
+      const a = spot(at), b = spot(at + q.length - 1);
+      if (!a || !b) continue;
+      const range = document.createRange();
+      range.setStart(a.node, Math.min(at - a.start, a.node.length));
+      range.setEnd(b.node, Math.min(at + q.length - b.start, b.node.length));
+      for (const box of range.getClientRects()) {
+        paint.insertAdjacentHTML('beforeend', `<i class="found" style="left:${(box.left - page.left) / page.width * 100}%;top:${(box.top - page.top) / page.height * 100}%;width:${box.width / page.width * 100}%;height:${box.height / page.height * 100}%"></i>`);
+      }
+    }
+  }
+  function showFind() {
+    const bar = $('.findbar', root);
+    bar.hidden = !finding || finding.i < 0;
+    if (bar.hidden) return;
+    $('b', bar).textContent = `Page ${finding.i + 1} of ${finding.pages.length} found${finding.done ? '' : '+'}`;
+    $('small', bar).textContent = finding.query;
+    $('[data-act=findprev]', bar).disabled = finding.i === 0;
+    $('[data-act=findnext]', bar).disabled = finding.i >= finding.pages.length - 1;
+  }
+  function goFound(i) {
+    if (!finding || finding.pages[i] === undefined) return;
+    finding.i = i;
+    showFind();
+    go(finding.pages[i]);
   }
 
   const draw = () => paintPage().catch(error => {
@@ -107,6 +148,7 @@ export async function openPdf(book, onExit) {
     canvas.width = next.width;
     canvas.height = next.height;
     canvas.getContext('2d').drawImage(next, 0, 0);
+    $('.pdfbox>.skeleton', root)?.remove();
     $('.counter', root).textContent = `${number}/${doc.numPages}`;
     range.value = number;
     $('[data-act=mark]', root).classList.toggle('active', marks.some(m => m.page === number));
@@ -115,7 +157,9 @@ export async function openPdf(book, onExit) {
     if (closed || mine !== drawing) return;
     layer.style.setProperty('--scale-factor', css.scale);
     await new lib.TextLayer({ textContentSource: content, container: layer, viewport: css }).render().catch(() => {});
-    if (mine === drawing) layer.style.width = layer.style.height = '100%';
+    if (mine !== drawing) return;
+    layer.style.width = layer.style.height = '100%';
+    paintHighlights();          // the words are in place now, so search matches can be marked
   }
 
   function go(target) {
@@ -159,28 +203,47 @@ export async function openPdf(book, onExit) {
   }
   function find() {
     if (!doc) return;
-    let round = 0;
-    const node = sheet(`<h2>Search this PDF</h2><form><input class="field" type="search" aria-label="Word, phrase or page number" placeholder="Word, phrase or page number"></form><p class="sm" aria-live="polite"></p><div class="results"></div>`, {
-      async hit(b) { round++; await back(); go(Number(b.dataset.p)); },
+    let mine = finding;
+    const node = sheet(`<h2>Search this PDF</h2><form><input class="field" type="search" enterkeyhint="search" aria-label="Word, phrase or page number" placeholder="Word, phrase or page number"></form><p class="sm" aria-live="polite"></p><div class="results"></div>`, {
+      async hit(b) {
+        const page = Number(b.dataset.p), at = mine?.pages.indexOf(page) ?? -1;
+        if (b.dataset.i === undefined) { await back(); return go(page); }     // "Go to page"
+        finding = mine;
+        await back();
+        goFound(at);
+      },
     });
-    const info = $('p', node), results = $('.results', node);
+    const info = $('p', node), results = $('.results', node), input = $('input', node);
+    const row = (hit, i) => `<button class="row text ${i === mine.i ? 'active' : ''}" data-act="hit" data-i="${i}" data-p="${hit}"><small>Page ${hit}</small>${mine.text[i]}</button>`;
+    const status = n => { info.textContent = `Searched ${n} of ${doc.numPages} pages. ${mine.pages.length} found.`; };
     $('form', node).onsubmit = async e => {
       e.preventDefault();
-      const query = $('input', node).value.trim().toLowerCase(), mine = ++round;
+      const query = input.value.trim().toLowerCase();
       if (!query) return;
+      input.blur();
+      const search = mine = { query, pages: [], text: [], i: -1, done: false };
       results.innerHTML = /^\d+$/.test(query) && query > 0 && query <= doc.numPages ? `<button class="row" data-act="hit" data-p="${query}">Go to page ${query}</button>` : '';
-      let found = 0;
-      for (let n = 1; n <= doc.numPages && found < 100; n++) {
+      for (let n = 1; n <= doc.numPages && search.pages.length < 200; n++) {
         const text = await pageText(n).catch(() => '');
-        if (mine !== round || !node.isConnected || closed) return;
+        // Keep going after a result is chosen, so that "next" reaches the whole book.
+        if (closed || mine !== search || (!node.isConnected && finding !== search)) return;
         const at = text.toLowerCase().indexOf(query);
         if (at >= 0) {
-          found++;
-          results.insertAdjacentHTML('beforeend', `<button class="row text" data-act="hit" data-p="${n}"><small>Page ${n}</small>…${esc(text.slice(Math.max(0, at - 40), at + query.length + 60))}…</button>`);
+          search.pages.push(n);
+          search.text.push(`…${esc(text.slice(Math.max(0, at - 40), at))}<b>${esc(text.slice(at, at + query.length))}</b>${esc(text.slice(at + query.length, at + query.length + 60))}…`);
+          results.insertAdjacentHTML('beforeend', row(n, search.pages.length - 1));
         }
-        info.textContent = `Searched ${n} of ${doc.numPages} pages. ${found} found.`;
+        if (node.isConnected) status(n);
       }
+      search.done = true;
+      if (finding === search) showFind();
     };
+    if (mine) {
+      input.value = mine.query;
+      results.innerHTML = mine.pages.map(row).join('');
+      info.textContent = `${mine.pages.length} found.`;
+      $('.row.active', results)?.scrollIntoView({ block: 'center' });
+    }
   }
   function selected() {
     const s = window.getSelection();
@@ -246,7 +309,9 @@ export async function openPdf(book, onExit) {
     'sel-translate': () => { const at = picked; if (!at) return; translate(at.text, book, () => highlight(at)); },
     'sel-copy': () => picked && navigator.clipboard.writeText(picked.text).then(() => toast('Copied.'), () => toast('Could not copy.')),
     'sel-highlight': () => picked && highlight(picked),
-    exit: back, prev: () => go(number - 1), next: () => go(number + 1), fit: () => { zoom = 1; draw(); }, mark, marks: list, find });
+    exit: back, prev: () => go(number - 1), next: () => go(number + 1), fit: () => { zoom = 1; draw(); }, mark, marks: list, find,
+    findprev: () => finding && goFound(finding.i - 1), findnext: () => finding && goFound(finding.i + 1),
+    findclose: () => { finding = null; showFind(); paintHighlights(); } });
   range.onchange = () => go(Number(range.value));
 
   // Draw the page again when the phone is turned, so it fills the new width.

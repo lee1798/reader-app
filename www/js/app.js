@@ -7,7 +7,7 @@ import { openPdf } from './pdf.js';
 import { browse, scan, syncShelf, readFile, hasStorage } from './files.js';
 import './i18n.js';
 import { scanPage } from './scan.js';
-import { snow, greeting, greeted, cat } from './extras.js';
+import { snow, greeting, greeted, showAgain, cat } from './extras.js';
 import { $, el, esc, on, screen, sheet, back, toast, settings, saveSettings, uid, today, icon, zoom, report } from './util.js';
 
 const app = $('#app');
@@ -54,10 +54,10 @@ async function libraryPage() {
     ? `<div class="between"><button class="ib" data-act="unselect" aria-label="Stop selecting">${icon('close')}</button><h1>${state.selected.size} selected</h1><button class="link" data-act="selectall">All</button></div>`
     : `<div class="between"><h1>Library</h1><span class="chips"><button class="ib" data-act="sort" aria-label="Sort">${icon('sort')}</button><button class="ib" data-act="find" aria-label="Search">${icon('search')}</button></span></div>${viewChips()}`}
     ${state.selected ? '' : greeting()}
-    ${!state.selected && last ? `<button class="card row recent" data-act="open" data-id="${last.id}">${await cover(last, 'big')}<span class="grow"><small>CONTINUE READING</small><span class="title big">${esc(last.title)}</span><small>${esc(last.author)}</small>${bar(last)}<small>${last.finished ? 'Finished' : last.percent + '%'}</small></span></button>` : ''}
+    ${!state.selected && last ? `<button class="card row now" data-act="open" data-id="${last.id}">${await cover(last, 'nowcover')}<span class="grow"><small>CONTINUE READING</small><span class="title big">${esc(last.title)}</span><small>${esc(last.author)}</small>${bar(last)}<small>${last.finished ? 'Finished' : last.percent + '%'}</small><span class="go">Read ›</span></span></button>` : ''}
     ${!state.selected && tiles.length ? `<b>Recently read</b><div class="tiles">${tiles.join('')}</div>` : ''}
     ${books.length ? `<div class="between"><b>All books · ${books.length}</b>${state.selected ? '' : '<button class="link" data-act="select">Select</button>'}</div>${rows.join('')}`
-      : '<div class="empty"><h2>No books yet</h2><p>Add an EPUB, PDF, TXT or HTML file from your phone.</p><button class="btn pri" data-act="add">Add a book</button></div>'}
+      : '<div class="empty"><h2>No books yet</h2><p>Add an EPUB, MOBI, PDF, TXT or HTML file from your phone.</p><button class="btn pri" data-act="add">Add a book</button></div>'}
     ${state.selected ? '<div class="actionbar"><button class="btn" data-act="toshelf">Add to shelf</button><button class="btn red" data-act="removeselected">Delete</button></div>' : `<button class="fab" data-act="add" aria-label="Add a book">${icon('plus')}</button>`}`;
 }
 const viewChips = () => `<div class="chips">${['books', 'shelves'].map(v => `<button class="chip ${state.view === v ? 'active' : ''}" data-act="view" data-v="${v}">${v === 'books' ? 'Books' : 'Shelves'}</button>`).join('')}</div>`;
@@ -93,12 +93,13 @@ function accountPage() {
     <details class="advanced"><summary>Advanced</summary><label>Gemini model<input class="field" data-setting="model" value="${esc(settings.model)}" autocomplete="off"></label></details>
     <h2 class="group">Reading</h2>
     <button class="btn" data-act="look">Reading settings</button>
-    <b>App language</b><div class="chips">${[['en', 'English'], ['ta', 'தமிழ்'], ['si', 'සිංහල']].map(([v, l]) => `<button class="chip ${settings.lang === v ? 'active' : ''}" data-act="lang" data-v="${v}">${l}</button>`).join('')}</div>
+    <b>App language</b><div class="chips">${[['en', 'English'], ['ta', 'தமிழ்']].map(([v, l]) => `<button class="chip ${settings.lang === v ? 'active' : ''}" data-act="lang" data-v="${v}">${l}</button>`).join('')}</div>
     <h2 class="group">Your data</h2><p class="sm">Save a copy of your reading places, bookmarks, highlights and words. Keep it safe: deleting the app deletes them.</p>
     <button class="btn pri" data-act="backup">Save a backup</button>
     <label class="btn">Restore a backup<input type="file" id="restore" accept=".txt,.json,text/plain" hidden></label>
     ${localStorage.getItem('liboo-errors') ? '<button class="btn" data-act="errors">Copy the error report</button>' : ''}
     <h2 class="group">Extras</h2>
+    <button class="btn" data-act="wishes">Holiday wishes: ${settings.wishes === 'off' ? 'Off' : 'On'}</button>
     <button class="btn" data-act="cat">Pet the cat</button>
     <button class="btn" data-act="snow">Holiday snow: ${settings.snow === 'off' ? 'Off' : 'On'}</button>`;
 }
@@ -130,7 +131,7 @@ async function read(id) {
 }
 
 function addSheet() {
-  sheet(`<h2>Add a book</h2><p class="sm">EPUB, PDF, TXT or HTML files. You can pick several.</p><button class="btn pri" data-act="pick">Choose files</button><button class="btn" data-act="camera">${icon('camera')} Scan a printed page</button>
+  sheet(`<h2>Add a book</h2><p class="sm">EPUB, MOBI, PDF, TXT or HTML files. You can pick several.</p><button class="btn pri" data-act="pick">Choose files</button><button class="btn" data-act="camera">${icon('camera')} Scan a printed page</button>
     ${hasStorage() ? '<button class="btn" data-act="files">Browse phone folders</button><button class="btn" data-act="scanphone">Scan the whole phone</button>' : ''}`, {
     async pick() { await back(); $('#file').click(); },
     async camera() { await back(); scanPage(); },
@@ -331,6 +332,7 @@ on(app, {
   },
   lang(b) { settings.lang = b.dataset.v; saveSettings(); location.reload(); },
   greeted() { greeted(); render(); },
+  wishes() { settings.wishes = settings.wishes === 'off' ? 'on' : 'off'; if (settings.wishes === 'on') showAgain(); saveSettings(); render(); },
   snow() { settings.snow = settings.snow === 'off' ? 'on' : 'off'; saveSettings(); snow(); render(); },
 });
 
@@ -360,11 +362,11 @@ if (window.LibooNative?.takeWidgetOpen?.()) openLast();
 
 navigator.storage?.persist?.().catch(() => {});        // ask the phone not to clear the books when space is low
 // The library is shown first; clearing up after interrupted imports can wait.
-render().then(() => {
+// If Android restarted the app while a book was open, go back to it first. The note is cleared
+// before opening, so a book that cannot open is not tried again and again.
+document.body.dataset.theme = settings.theme;
+const wasOpen = localStorage.getItem('liboo-open');
+localStorage.removeItem('liboo-open');
+Promise.all([wasOpen && read(wasOpen), render()]).then(() => {
   setTimeout(() => tidy().catch(console.error), 3000);
-  // If Android restarted the app while a book was open, go back to it. The note is cleared
-  // first, so a book that cannot open is not tried again and again.
-  const wasOpen = localStorage.getItem('liboo-open');
-  localStorage.removeItem('liboo-open');
-  if (wasOpen) return read(wasOpen);
 }).catch(error => { app.textContent = 'Liboo could not open its storage. Close the app and open it again. (' + error.message + ')'; });
